@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { Building2, MessageSquareQuote, ShieldQuestion, FileUp, Loader2, X, FileText, CheckCircle } from 'lucide-react';
+import { Building2, Globe, MessageSquareQuote, ShieldQuestion, FileUp, Loader2, X, FileText, CheckCircle } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -11,6 +11,7 @@ import { SobreEmpresaTab } from './knowledge-base/SobreEmpresaTab';
 import { DepoimentosTab } from './knowledge-base/DepoimentosTab';
 import { ObjecoesFAQTab } from './knowledge-base/ObjecoesFAQTab';
 import { BrandingSettingsCard } from './knowledge-base/BrandingSettingsCard';
+import { LandingPageTab } from './knowledge-base/LandingPageTab';
 import { PageHeader } from './PageHeader';
 import { useMobileViewport } from '@/hooks/useMobileViewport';
 
@@ -374,6 +375,12 @@ export function KnowledgeBaseView() {
                   <ShieldQuestion className="w-4 h-4" />
                   {isMobileViewport ? 'FAQ' : 'Objeções & FAQ'}
                 </TabsTrigger>
+                {canEdit && orgId && (
+                  <TabsTrigger value="landing" className="shrink-0 gap-2 rounded-lg px-4 py-2.5 data-[state=active]:bg-primary/10 data-[state=active]:text-primary">
+                    <Globe className="w-4 h-4" />
+                    Landing Page
+                  </TabsTrigger>
+                )}
               </TabsList>
             </div>
 
@@ -388,6 +395,11 @@ export function KnowledgeBaseView() {
             <TabsContent value="objecoes" className="focus-visible:ring-0 outline-none mt-6">
               <ObjecoesFAQTab />
             </TabsContent>
+            {canEdit && orgId && (
+              <TabsContent value="landing" className="focus-visible:ring-0 outline-none mt-6">
+                <LandingPageTab key={orgId} orgId={orgId} />
+              </TabsContent>
+            )}
           </Tabs>
         </div>
       </div>

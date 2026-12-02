@@ -6,6 +6,8 @@
   redir https://{host}{uri} permanent
 }
 
+import /etc/caddy/landing/*.caddy
+
 {$SOLARZAP_DOMAINS} {
   header {
     Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"

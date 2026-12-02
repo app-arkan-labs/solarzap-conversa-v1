@@ -87,6 +87,20 @@ No Supabase Dashboard (`Authentication -> URL Configuration`):
 ## 9) Deploy com Portainer
 Se voce gerencia a VPS com Portainer, siga [DEPLOY_PORTAINER.md](./DEPLOY_PORTAINER.md).
 
+### Landing pages dos clientes
+
+Ative o wildcard uma vez no mesmo serviço que hospeda o SolarZap.
+
+1. Aplique a migração `20261124120000_tenant_landing_pages.sql` e publique a Edge Function `tenant-landing` no mesmo projeto Supabase usado pelo app. O `verify_jwt = false` permite a rota pública. A função verifica o JWT e a função de cada membro da organização nas operações administrativas.
+2. Na zona DNS de `solarzap.com.br`, crie `*.solarzap.com.br` com o mesmo destino do SolarZap na VPS. Mantenha os registros explícitos dos domínios existentes.
+3. Emita um certificado para `*.solarzap.com.br` com validação DNS-01. Copie `Caddyfile.landing.example` para `caddy-landing/public.caddy` e disponibilize o certificado e a chave como `caddy-landing/fullchain.pem` e `caddy-landing/privkey.pem` no host. Proteja a chave e recarregue o Caddy no hook de renovação.
+4. Monte `caddy-landing` em `/etc/caddy/landing:ro` e configure `SOLARZAP_LANDING_UPSTREAM` com a URL do Supabase do app. O Compose deste repositório já define ambos. No Portainer, replique essas opções na stack existente usando um caminho absoluto no host.
+5. Valide `https://<subdomínio>/.well-known/solarzap-landing`. A resposta deve conter o próprio hostname. Antes de publicar, a raiz deve responder HTTP 404. Em **Minha Empresa → Landing Page**, salve, visualize e publique. Confirme HTTP 200 na raiz e verifique o lead e o compromisso no CRM usando uma empresa de homologação.
+
+Se o Traefik já termina o HTTPS na VPS, carregue o certificado wildcard nele. Adicione um roteador para os subdomínios de cliente no serviço SolarZap existente com prioridade inferior à dos domínios explícitos. Preserve o `Host` até o Caddy. Se o upstream do Traefik usa HTTP, declare `http://*.solarzap.com.br` no arquivo importado pelo Caddy e retire a diretiva `tls` desse arquivo.
+
+Na VPS do SolarZap, o roteador `solarzap-landing` aponta para o serviço `solarzap-svc`. O Caddy usa endereços HTTP explícitos para o CRM e um endereço wildcard para as landing pages. O Traefik lê o wildcard pelo provedor de arquivo, com a configuração em `/etc/traefik/solarzap-wildcard.yml` e a cadeia e a chave em secrets do Swarm. Para renovar com DNS-01 manual, valide o novo TXT e substitua os dois secrets por versões novas com os mesmos nomes de montagem antes de verificar o HTTPS em um subdomínio de teste.
+
 ## 10) Rollback rapido
 ```bash
 cd /opt/solarzap

@@ -248,6 +248,7 @@ export type Channel =
   | 'indication'
   | 'event'
   | 'cold_list'
+  | 'landing_page'
   | 'other';
 
 export const CHANNEL_INFO: Record<Channel, { label: string; icon: string; color: string }> = {
@@ -261,6 +262,7 @@ export const CHANNEL_INFO: Record<Channel, { label: string; icon: string; color:
   indication: { label: 'Indicação', icon: '🤝', color: 'bg-yellow-500' },
   event: { label: 'Evento', icon: '🎉', color: 'bg-purple-500' },
   cold_list: { label: 'Lista Fria', icon: '❄️', color: 'bg-cyan-500' },
+  landing_page: { label: 'Landing Page', icon: '🌐', color: 'bg-sky-600' },
   other: { label: 'Outros', icon: '🌐', color: 'bg-gray-400' },
 };
 

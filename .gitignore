@@ -55,3 +55,5 @@ vite.config.ts.timestamp-*.mjs
 implementation_plan.md.resolved
 artifacts/
 output/
+
+/caddy-landing/

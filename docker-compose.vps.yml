@@ -15,6 +15,7 @@ services:
     environment:
       SOLARZAP_DOMAINS: ${SOLARZAP_DOMAINS}
       CADDY_EMAIL: ${CADDY_EMAIL}
+      SOLARZAP_LANDING_UPSTREAM: ${VITE_SUPABASE_URL}
     restart: unless-stopped
     ports:
       - "80:80"
@@ -32,6 +33,7 @@ services:
     volumes:
       - caddy_data:/data
       - caddy_config:/config
+      - ./caddy-landing:/etc/caddy/landing:ro
 
 volumes:
   caddy_data:

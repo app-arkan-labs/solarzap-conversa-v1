@@ -40,6 +40,7 @@ const CHANNEL_VALUES: Channel[] = [
   'indication',
   'event',
   'cold_list',
+  'landing_page',
   'other',
 ];
 

@@ -1,0 +1,35 @@
+﻿*.solarzap.com.br {
+  tls /etc/caddy/landing/fullchain.pem /etc/caddy/landing/privkey.pem
+
+  handle /.well-known/solarzap-landing {
+    rewrite * /functions/v1/tenant-landing/public/probe
+    reverse_proxy {$SOLARZAP_LANDING_UPSTREAM} {
+      header_up Host {upstream_hostport}
+      header_up X-SolarZap-Landing-Host {host}
+    }
+  }
+
+  @landing_api path_regexp landing_api ^/api/landing/(lead|availability|booking)$
+  handle @landing_api {
+    rewrite * /functions/v1/tenant-landing/public/{re.landing_api.1}
+    reverse_proxy {$SOLARZAP_LANDING_UPSTREAM} {
+      header_up Host {upstream_hostport}
+      header_up X-SolarZap-Landing-Host {host}
+    }
+  }
+
+  handle / {
+    rewrite * /functions/v1/tenant-landing/public
+    reverse_proxy {$SOLARZAP_LANDING_UPSTREAM} {
+      header_up Host {upstream_hostport}
+      header_up X-SolarZap-Landing-Host {host}
+      # Supabase's shared gateway returns HTML as sandboxed text.
+      header_down Content-Type "^text/plain.*$" "text/html; charset=utf-8"
+      header_down Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' https: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    }
+  }
+
+  handle {
+    respond "Página indisponível." 404
+  }
+}
