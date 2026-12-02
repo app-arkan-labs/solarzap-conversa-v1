@@ -52,6 +52,7 @@ export const DEFAULT_FOLLOW_UP_WINDOW_CONFIG: FollowUpWindowConfig = {
 };
 
 export interface AISettings {
+    commercial_flow_config?: Partial<Record<import("../../supabase/functions/_shared/commercialFlowConfig").CommercialMode, import("../../supabase/functions/_shared/commercialFlowConfig").CommercialConfig>>;
     id: number;
     org_id?: string;
     is_active: boolean; // Master switch

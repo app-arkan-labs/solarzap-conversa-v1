@@ -163,6 +163,7 @@ test.afterAll(async () => {
 });
 
 test('IA por instância: salva nome e prompt personalizados sem sobrescrever global', async ({ page }) => {
+  test.setTimeout(180_000);
   await page.route('**/functions/v1/evolution-proxy**', async (route) => {
     await route.abort();
   });
@@ -242,4 +243,32 @@ test('IA por instância: salva nome e prompt personalizados sem sobrescrever glo
   await expect(page.getByTestId(`ai-instance-assistant-name-input-${state.instanceName}`)).toHaveValue(assistantName);
   await page.getByTestId(`ai-instance-personalize-${state.instanceName}`).click();
   await expect(page.getByTestId('ai-instance-prompt-editor-textarea')).toHaveValue(assistantPrompt);
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancelar' }).click();
+
+  const mode = page.getByTestId(`ai-instance-mode-${state.instanceName}`);
+  await mode.click();
+  await page.getByRole('option', { name: 'Agente de Pré-vendas' }).click();
+  const instanceMode = async () => {
+    const { data, error } = await admin.from('whatsapp_instances').select('commercial_agent_mode, commercial_agent_mode_since')
+      .eq('org_id', state.orgId).eq('instance_name', state.instanceName).single();
+    if (error) throw error;
+    return data;
+  };
+  expect((await instanceMode()).commercial_agent_mode).toBeNull();
+  await page.getByTestId('save-control').click();
+  await expect.poll(async () => (await instanceMode()).commercial_agent_mode).toBe('presales');
+  expect((await instanceMode()).commercial_agent_mode_since).toBeTruthy();
+
+  await page.getByTestId(`ai-instance-personalize-${state.instanceName}`).click();
+  const flow = page.getByRole('dialog', { name: 'Agente de Pré-vendas' });
+  await flow.getByLabel('Distância máxima para visitas em linha reta (km)').fill('45');
+  await flow.getByLabel('Espera para encaminhar sem resposta em minutos').fill('35');
+  await flow.getByTestId('save-control').click();
+  await expect.poll(async () => {
+    const { data, error } = await admin.from('ai_settings').select('commercial_flow_config').eq('org_id', state.orgId).single();
+    if (error) throw error;
+    return data?.commercial_flow_config?.presales;
+  }).toMatchObject({ visitRadiusKm: 45, educationWaitMinutes: 35, confirmationTime: '08:00' });
+  await page.getByTestId(`ai-instance-personalize-${state.instanceName}`).click();
+  await expect(flow.getByLabel('Distância máxima para visitas em linha reta (km)')).toHaveValue('45');
 });

@@ -1,5 +1,7 @@
 import { FloatingSave, SaveControl } from "@/components/ui/floating-save";
 import { useExplicitSave } from "@/hooks/useExplicitSave";
+import { CommercialFlowEditor, commercialModeLabels } from './CommercialFlowEditor';
+import { isCommercialMode, type CommercialMode } from '../../../supabase/functions/_shared/commercialFlowConfig';
 import React, { useState } from 'react';
 import { useAISettings } from '../../hooks/useAISettings';
 import { useUserWhatsAppInstances } from '../../hooks/useUserWhatsAppInstances';
@@ -409,7 +411,7 @@ const hasAutoScheduleDraftChanges = (draft: AutoScheduleSettingsDraft, settings:
 };
 
 export function AIAgentsView() {
-    const { settings: savedSettings, stageConfigs, updateGlobalSettings, updateStageConfig, loading } = useAISettings();
+    const { settings: savedSettings, stageConfigs, updateGlobalSettings, updateStageConfig, saveCommercialFlowConfig, loading } = useAISettings();
     const {
         instances: whatsappInstances,
         actionLoading: instanceActionLoading,
@@ -423,6 +425,18 @@ export function AIAgentsView() {
     const canEdit = role === 'owner' || role === 'admin';
     const globalDraft = useExplicitSave(savedSettings, updateGlobalSettings, orgId);
     const settings = globalDraft.value;
+    const [commercialEditor, setCommercialEditor] = useState<CommercialMode | null>(null);
+    const modeDraft = useExplicitSave<Record<string, CommercialMode | 'legacy'>>(
+        Object.fromEntries(whatsappInstances.map(instance => [instance.id, instance.commercial_agent_mode ?? 'legacy'])),
+        async patch => {
+            for (const [instanceId, mode] of Object.entries(patch)) {
+                const result = await updateInstanceAssistantProfile({ instanceId, commercialAgentMode: mode === 'legacy' ? null : mode });
+                if (!result.ok) return false;
+            }
+            return true;
+        },
+        orgId,
+    );
     const stageDraft = useExplicitSave<Record<string, boolean>>(
         Object.fromEntries(stageConfigs.map(config => [config.status_pipeline, !!config.is_active])),
         async patch => {
@@ -1101,6 +1115,7 @@ export function AIAgentsView() {
                                         const nameDirty = isInstanceAssistantNameDirty(inst.id);
                                         const assistantNameFallbackHint = String(settings?.assistant_identity_name || 'Consultor Solar');
                                         const hasPromptOverride = String(inst.assistant_prompt_override || '').trim().length > 0;
+                                        const agentMode = modeDraft.value?.[inst.id] ?? inst.commercial_agent_mode ?? 'legacy';
                                         return (
                                             <div
                                                 key={inst.id}
@@ -1127,7 +1142,7 @@ export function AIAgentsView() {
                                                             variant={hasPromptOverride ? 'default' : 'secondary'}
                                                             className="h-5 px-2 text-[10px]"
                                                         >
-                                                            {hasPromptOverride ? 'Prompt personalizado' : 'Prompt padrão'}
+                                                            {isCommercialMode(agentMode) ? commercialModeLabels[agentMode] : hasPromptOverride ? 'Prompt personalizado' : 'Prompt padrão'}
                                                         </Badge>
                                                     </div>
                                                     <div className="flex flex-wrap items-center gap-2 sm:flex-shrink-0">
@@ -1143,10 +1158,22 @@ export function AIAgentsView() {
                                                             data-testid={`ai-instance-personalize-${inst.instance_name}`}
                                                             className="h-7 border-border/60 px-2 text-[11px]"
                                                             disabled={!canEdit || instanceActionLoading === inst.id}
-                                                            onClick={() => openInstancePromptEditor(inst.id)}
+                                                            onClick={() => isCommercialMode(agentMode) ? setCommercialEditor(agentMode) : openInstancePromptEditor(inst.id)}
                                                         >
                                                             Personalizar
                                                         </Button>
+                                                        <Select value={agentMode} onValueChange={value => modeDraft.edit({ [inst.id]: isCommercialMode(value) ? value : 'legacy' })}
+                                                            disabled={!canEdit || modeDraft.saving}>
+                                                            <SelectTrigger aria-label={`Modo de IA de ${inst.display_name || inst.instance_name}`} className="h-7 w-auto min-w-36 text-[11px]"
+                                                                data-testid={`ai-instance-mode-${inst.instance_name}`}>
+                                                                <SelectValue />
+                                                            </SelectTrigger>
+                                                            <SelectContent>
+                                                                <SelectItem value="legacy">Agentes de Pipeline</SelectItem>
+                                                                <SelectItem value="attendant">{commercialModeLabels.attendant}</SelectItem>
+                                                                <SelectItem value="presales">{commercialModeLabels.presales}</SelectItem>
+                                                            </SelectContent>
+                                                        </Select>
                                                         <Button
                                                             size="sm"
                                                             variant="outline"
@@ -2003,6 +2030,13 @@ export function AIAgentsView() {
             <FloatingSave dirty={globalDraft.dirty} saving={globalDraft.saving} onSave={globalDraft.save} />
             <FloatingSave dirty={stageDraft.dirty} saving={stageDraft.saving} onSave={stageDraft.save} />
             <FloatingSave dirty={instanceDraft.dirty} saving={instanceDraft.saving} onSave={instanceDraft.save} />
+            <FloatingSave dirty={canEdit && modeDraft.dirty} saving={modeDraft.saving} onSave={modeDraft.save} />
+            {canEdit && commercialEditor && (
+                <CommercialFlowEditor key={`${orgId}:${commercialEditor}`} mode={commercialEditor}
+                    initial={savedSettings?.commercial_flow_config?.[commercialEditor]}
+                    onClose={() => setCommercialEditor(null)}
+                    onSave={config => saveCommercialFlowConfig(commercialEditor, config)} />
+            )}
         </div>
     );
 }

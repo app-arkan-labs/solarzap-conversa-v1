@@ -722,6 +722,20 @@ export function useAISettings() {
     }
   };
 
+  const saveCommercialFlowConfig = async (
+    mode: keyof NonNullable<AISettings['commercial_flow_config']>,
+    config: NonNullable<NonNullable<AISettings['commercial_flow_config']>[typeof mode]>,
+  ) => {
+    if (!orgId) return false;
+    if (DEV_MODE || !settings?.id) {
+      return updateGlobalSettings({ commercial_flow_config: { ...settings?.commercial_flow_config, [mode]: config } });
+    }
+    const { data, error } = await supabase.rpc('save_commercial_flow_config', { p_org: orgId, p_mode: mode, p_config: config });
+    if (error || data !== true) return false;
+    await fetchSettings();
+    return true;
+  };
+
   const restoreDefaultPrompt = async (stage: string) => updateStageConfig(stage, { prompt_override: null });
 
   return {
@@ -730,6 +744,7 @@ export function useAISettings() {
     loading: isLoading,
     updateGlobalSettings,
     updateStageConfig,
+    saveCommercialFlowConfig,
     restoreDefaultPrompt,
     refresh: fetchSettings,
   };

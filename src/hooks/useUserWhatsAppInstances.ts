@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { useBillingBlocker } from '@/contexts/BillingBlockerContext';
 import { buildLimitBlockerForKey, buildSubscriptionIssueBlocker, isUnlimitedBillingBypass } from '@/lib/billingBlocker';
 import { DEV_MODE } from '@/config/devMode';
+import { isCommercialMode, type CommercialMode } from '../../supabase/functions/_shared/commercialFlowConfig';
 
 export interface UserWhatsAppInstance {
   org_id?: string | null;
@@ -23,6 +24,7 @@ export interface UserWhatsAppInstance {
   color?: string; // Added for instance differentiation
   ai_enabled?: boolean | null;
   assistant_identity_name?: string | null;
+  commercial_agent_mode?: CommercialMode | null;
   assistant_prompt_override?: string | null;
   assistant_prompt_override_version?: number | null;
   assistant_prompt_updated_at?: string | null;
@@ -32,6 +34,7 @@ type InstanceConnectionStatus = UserWhatsAppInstance['status'];
 
 type UpdateInstanceAssistantProfileInput = {
   instanceId: string;
+  commercialAgentMode?: CommercialMode | null;
   assistantIdentityName?: string | null;
   assistantPromptOverride?: string | null;
   expectedPromptVersion?: number;
@@ -116,6 +119,7 @@ const normalizeNullableText = (raw: unknown): string | null => {
 const normalizeInstance = (row: any): UserWhatsAppInstance => ({
   ...row,
   assistant_identity_name: normalizeNullableText(row?.assistant_identity_name),
+  commercial_agent_mode: isCommercialMode(row?.commercial_agent_mode) ? row.commercial_agent_mode : null,
   assistant_prompt_override: normalizeNullableText(row?.assistant_prompt_override),
   assistant_prompt_override_version: normalizePromptVersion(row?.assistant_prompt_override_version),
   assistant_prompt_updated_at: row?.assistant_prompt_updated_at ? String(row.assistant_prompt_updated_at) : null,
@@ -789,6 +793,10 @@ export function useUserWhatsAppInstances() {
         let hasAnyField = false;
         const hasNameField = Object.prototype.hasOwnProperty.call(input, 'assistantIdentityName');
         const hasPromptField = Object.prototype.hasOwnProperty.call(input, 'assistantPromptOverride');
+        if (Object.prototype.hasOwnProperty.call(input, 'commercialAgentMode')) {
+          payload.commercial_agent_mode = input.commercialAgentMode ?? null;
+          hasAnyField = true;
+        }
 
         if (hasNameField) {
           payload.assistant_identity_name = normalizeNullableText(input.assistantIdentityName);
@@ -808,6 +816,12 @@ export function useUserWhatsAppInstances() {
 
         if (!hasAnyField) {
           return { ok: true, instance: targetInstance };
+        }
+
+        if (DEV_MODE) {
+          const updated = normalizeInstance({ ...targetInstance, ...payload });
+          setInstances(prev => prev.map(item => item.id === updated.id ? updated : item));
+          return { ok: true, instance: updated };
         }
 
         setActionLoading(targetInstance.id);
@@ -1058,6 +1072,7 @@ export function useUserWhatsAppInstances() {
           })
           .eq('instance_name', instanceName)
           .eq('org_id', orgId)
+          .is('lead_stage_data->commercial_flow', null)
           .select('id');
 
         if (directError) throw directError;
@@ -1092,6 +1107,7 @@ export function useUserWhatsAppInstances() {
             })
             .eq('org_id', orgId)
             .in('id', mappedLeadIds)
+            .is('lead_stage_data->commercial_flow', null)
             .select('id');
 
           if (error) throw error;
@@ -1113,7 +1129,6 @@ export function useUserWhatsAppInstances() {
     }
   };
 }
-
 
 
 
