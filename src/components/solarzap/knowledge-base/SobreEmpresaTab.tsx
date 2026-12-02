@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { Button } from "@/components/ui/button";
+import { FloatingSave } from "@/components/ui/floating-save";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { QuestionCard } from './QuestionCard';
-import { Building2, Save, Loader2, CheckCircle2 } from 'lucide-react';
+import { Building2, Loader2, CheckCircle2 } from 'lucide-react';
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
@@ -19,7 +21,7 @@ interface CompanyProfile {
     headquarters_state: string;
     headquarters_address: string;
     headquarters_zip: string;
-    service_area_summary: string;
+    service_radius_km: string;
     business_hours_text: string;
     public_phone: string;
     public_whatsapp: string;
@@ -41,7 +43,7 @@ const DEFAULT_PROFILE: CompanyProfile = {
     headquarters_state: '',
     headquarters_address: '',
     headquarters_zip: '',
-    service_area_summary: '',
+    service_radius_km: '',
     business_hours_text: '',
     public_phone: '',
     public_whatsapp: '',
@@ -63,7 +65,7 @@ const PROFILE_PROGRESS_KEYS: Array<keyof CompanyProfile> = [
     'headquarters_state',
     'headquarters_address',
     'headquarters_zip',
-    'service_area_summary',
+    'service_radius_km',
     'business_hours_text',
     'public_phone',
     'public_whatsapp',
@@ -123,7 +125,7 @@ export function SobreEmpresaTab() {
                     headquarters_state: data.headquarters_state || '',
                     headquarters_address: data.headquarters_address || '',
                     headquarters_zip: data.headquarters_zip || '',
-                    service_area_summary: data.service_area_summary || '',
+                    service_radius_km: data.service_radius_km == null ? '' : String(data.service_radius_km),
                     business_hours_text: data.business_hours_text || '',
                     public_phone: data.public_phone || '',
                     public_whatsapp: data.public_whatsapp || '',
@@ -170,6 +172,16 @@ export function SobreEmpresaTab() {
     };
 
     const handleSave = async () => {
+        const radius = profile.service_radius_km.trim() ? Number(profile.service_radius_km) : null;
+        if (radius !== null && (!Number.isInteger(radius) || radius < 1 || radius > 2147483647
+            || !profile.headquarters_city.trim() || !profile.headquarters_state)) {
+            toast({
+                title: 'Confira o raio de atendimento',
+                description: 'Informe um número inteiro positivo de quilômetros e preencha a cidade e a UF da sede.',
+                variant: 'destructive',
+            });
+            return;
+        }
         setIsSaving(true);
         try {
             if (!user || !orgId) throw new Error('Not authenticated');
@@ -179,6 +191,7 @@ export function SobreEmpresaTab() {
                 .upsert({
                     org_id: orgId,
                     ...profile,
+                    service_radius_km: radius,
                     updated_at: new Date().toISOString()
                 }, { onConflict: 'org_id' });
 
@@ -249,16 +262,7 @@ export function SobreEmpresaTab() {
                         </div>
                         <span className="text-sm text-muted-foreground">{filledFields}/{totalFields}</span>
                     </div>
-                    {hasChanges && (
-                        <Button onClick={handleSave} disabled={isSaving} className="gap-2">
-                            {isSaving ? (
-                                <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                                <Save className="w-4 h-4" />
-                            )}
-                            Salvar
-                        </Button>
-                    )}
+                    <FloatingSave dirty={hasChanges} saving={isSaving} onSave={handleSave} />
                 </div>
             </div>
 
@@ -354,6 +358,16 @@ export function SobreEmpresaTab() {
                 />
 
                 <div className="rounded-xl border bg-card p-4">
+                    <Label htmlFor="company-service-radius">Raio de atendimento (km)</Label>
+                    <p id="company-service-radius-hint" className="mt-1 text-xs text-muted-foreground">
+                        Distância em linha reta a partir do município da sede, inclusive para cidades de outros estados.
+                    </p>
+                    <Input id="company-service-radius" aria-describedby="company-service-radius-hint" type="number" min={1} step={1}
+                        className="mt-3" placeholder="Ex: 100" value={profile.service_radius_km}
+                        onChange={(event) => handleChange('service_radius_km', event.target.value)} />
+                </div>
+
+                <div className="rounded-xl border bg-card p-4">
                     <p className="text-sm font-medium">Estado (UF) da sede</p>
                     <p className="mt-1 text-xs text-muted-foreground">
                         Selecione a UF principal da empresa.
@@ -398,18 +412,6 @@ export function SobreEmpresaTab() {
                     onChange={(v) => handleChange('headquarters_zip', v)}
                     maxLength={20}
                     isSaved={savedFields.has('headquarters_zip')}
-                />
-
-                <QuestionCard
-                    question="Resumo da área de atendimento"
-                    hint="Exemplo: atendemos todo o Noroeste do PR e regiões próximas"
-                    placeholder="Ex: Atendemos Mandaguaçu, Maringá e região metropolitana"
-                    value={profile.service_area_summary}
-                    onChange={(v) => handleChange('service_area_summary', v)}
-                    multiline
-                    rows={2}
-                    maxLength={300}
-                    isSaved={savedFields.has('service_area_summary')}
                 />
 
                 <QuestionCard

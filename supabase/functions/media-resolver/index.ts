@@ -89,17 +89,21 @@ function delay(ms: number): Promise<void> {
 }
 
 async function transcribeAudioWithOpenAI(base64Audio: string, mimeType: string): Promise<string | null> {
-  const apiKey = Deno.env.get('OPENAI_API_KEY')
-  if (!apiKey) return null
+  const apiKey = Deno.env.get('OPENAI_TRANSCRIPTION_API_KEY')?.trim() || Deno.env.get('OPENAI_API_KEY')?.trim()
+  if (!apiKey) {
+    console.warn('[MediaResolver] Audio transcription key is missing')
+    return null
+  }
 
   try {
     const bytes = decodeBase64(base64Audio)
-    const audioBlob = new Blob([bytes], { type: mimeType || 'audio/ogg' })
+    const contentType = mimeType.split(';', 1)[0].trim().toLowerCase() || 'audio/ogg'
+    const audioBlob = new Blob([bytes], { type: contentType })
     const form = new FormData()
-    form.append('model', 'whisper-1')
+    form.append('model', 'gpt-transcribe')
     form.append('language', 'pt')
     form.append('response_format', 'json')
-    form.append('file', audioBlob, `audio.${extensionFromMime(mimeType || '')}`)
+    form.append('file', audioBlob, `audio.${extensionFromMime(contentType)}`)
 
     const resp = await fetch('https://api.openai.com/v1/audio/transcriptions', {
       method: 'POST',
@@ -110,8 +114,7 @@ async function transcribeAudioWithOpenAI(base64Audio: string, mimeType: string):
     })
 
     if (!resp.ok) {
-      const errText = await resp.text()
-      console.warn('[MediaResolver] OpenAI transcription failed', { status: resp.status, errText })
+      console.warn('[MediaResolver] OpenAI transcription failed', { status: resp.status })
       return null
     }
 
@@ -119,7 +122,7 @@ async function transcribeAudioWithOpenAI(base64Audio: string, mimeType: string):
     const text = String(data?.text || '').trim()
     return text || null
   } catch (err) {
-    console.warn('[MediaResolver] OpenAI transcription exception', err)
+    console.warn('[MediaResolver] OpenAI transcription exception', err instanceof Error ? err.name : 'unknown_error')
     return null
   }
 }
@@ -452,7 +455,7 @@ async function resolveSingleMedia(
   else if (simplifiedType.includes('sticker')) finalAttachmentType = 'image'
   else if (simplifiedType.includes('video')) finalAttachmentType = 'video'
   else if (simplifiedType.includes('audio')) finalAttachmentType = 'audio'
-  if (ext === 'mp4' || ext === 'mov') finalAttachmentType = 'video'
+  if (finalAttachmentType !== 'audio' && (ext === 'mp4' || ext === 'mov')) finalAttachmentType = 'video'
 
   let transcriptText: string | null = null
   if (finalAttachmentType === 'audio') {
@@ -475,7 +478,9 @@ async function resolveSingleMedia(
     attachment_name: input.fileName || `${finalAttachmentType}.${ext}`,
     attachment_size: fileSize,
     attachment_error: false,
-    attachment_error_message: 'COMPLETED_OK',
+    attachment_error_message: finalAttachmentType === 'audio' && !transcriptText
+      ? 'AUDIO_TRANSCRIPTION_EMPTY'
+      : 'COMPLETED_OK',
   }
   if (transcriptText) {
     successPayload.mensagem = `🎤 ${transcriptText}`

@@ -1260,6 +1260,7 @@ Deno.serve(async (req: Request) => {
                     ms: Math.round(perfNowMs() - messageStartedAt)
                 })
 
+                const needsMediaForAgent = !isFromMe && (msgType === 'audioMessage' || msgType === 'imageMessage')
                 if (isMediaMessage && inserted?.id) {
                     const mediaResolverSecret =
                         Deno.env.get('MEDIA_RESOLVER_INTERNAL_SECRET')
@@ -1315,13 +1316,17 @@ Deno.serve(async (req: Request) => {
                                 : {}),
                             body: mediaResolverPayload
                         })
-                        const timeoutPromise = new Promise<{ data: null; error: { message: string } }>((resolve) => {
-                            setTimeout(() => resolve({
-                                data: null,
-                                error: { message: `dispatch_timeout_${dispatchTimeoutMs}ms` }
-                            }), dispatchTimeoutMs)
-                        })
-                        const { error: mediaResolverError } = await Promise.race([invokePromise, timeoutPromise])
+                        const { error: mediaResolverError } = needsMediaForAgent
+                            ? await invokePromise
+                            : await Promise.race([
+                                invokePromise,
+                                new Promise<{ data: null; error: { message: string } }>((resolve) => {
+                                    setTimeout(() => resolve({
+                                        data: null,
+                                        error: { message: `dispatch_timeout_${dispatchTimeoutMs}ms` }
+                                    }), dispatchTimeoutMs)
+                                }),
+                            ])
 
                         if (mediaResolverError) {
                             const dispatchErrorMessage = mediaResolverError.message || 'invoke_failed'
@@ -1619,10 +1624,25 @@ Deno.serve(async (req: Request) => {
                         break
                     }
 
-                    supabase.functions
+                    let agentInteractionId = inserted.id
+                    if (needsMediaForAgent) {
+                        // A newer message may have arrived while this attachment was being resolved.
+                        const { data: latestInbound } = await supabase.from('interacoes')
+                            .select('id')
+                            .eq('org_id', orgId)
+                            .eq('lead_id', Number(leadId))
+                            .eq('instance_name', instanceName)
+                            .eq('tipo', 'mensagem_cliente')
+                            .order('created_at', { ascending: false })
+                            .order('id', { ascending: false })
+                            .limit(1)
+                            .maybeSingle()
+                        agentInteractionId = latestInbound?.id ?? agentInteractionId
+                    }
+                    const agentInvocation = supabase.functions
                         .invoke('ai-pipeline-agent', {
                             headers: buildInternalInvokeHeaders(),
-                            body: { leadId, triggerType: 'incoming_message', interactionId: inserted.id, instanceName }
+                            body: { leadId, triggerType: 'incoming_message', interactionId: agentInteractionId, instanceName }
                         })
                         .then(async ({ data: invokeData, error: invokeError }: { data?: unknown; error: { message: string } | null }) => {
                             const agentResult = invokeError
@@ -1704,6 +1724,19 @@ Deno.serve(async (req: Request) => {
                                 return
                             }
 
+                            if (agentResult.reason_code === 'media_pending') {
+                                const { error: retryError } = await supabase.from('scheduled_agent_jobs').insert({
+                                    org_id: orgId,
+                                    lead_id: Number(leadId),
+                                    agent_type: 'media_retry',
+                                    scheduled_at: new Date(Date.now() + (agentResult.next_retry_seconds ?? 15) * 1000).toISOString(),
+                                    payload: { instance_name: instanceName, interaction_id: agentInteractionId },
+                                })
+                                if (retryError && retryError.code !== '23505') {
+                                    throw new Error(`media_retry_enqueue_failed:${retryError.code}`)
+                                }
+                            }
+
                             console.warn('AI pipeline returned without outbound send', {
                                 leadId,
                                 interactionId: inserted.id,
@@ -1767,6 +1800,11 @@ Deno.serve(async (req: Request) => {
                                 console.warn('Failed to log synthetic agent_invoke_outcome exception (whatsapp-webhook):', logErr)
                             }
                         })
+                    const runtime = (globalThis as typeof globalThis & {
+                        EdgeRuntime?: { waitUntil: (promise: Promise<unknown>) => void }
+                    }).EdgeRuntime
+                    if (runtime?.waitUntil) runtime.waitUntil(agentInvocation)
+                    else await agentInvocation
                 }
                 break
             }

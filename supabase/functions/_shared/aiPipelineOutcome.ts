@@ -48,6 +48,7 @@ const TRANSIENT_REASON_CODES = new Set([
   'lost_burst_winner',
   'rate_limited',
   'tight_loop_guard',
+  'media_pending',
 ])
 
 const RETRYABLE_REASON_CODES = new Set([
@@ -83,6 +84,7 @@ const TRANSIENT_DEFAULT_RETRY_SECONDS: Record<string, number> = {
   lost_burst_winner: 15,
   rate_limited: 90,
   tight_loop_guard: 120,
+  media_pending: 15,
 }
 
 const RETRYABLE_DEFAULT_RETRY_SECONDS: Record<string, number> = {

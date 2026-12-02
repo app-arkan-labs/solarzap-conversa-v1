@@ -2,6 +2,9 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import OpenAI from "npm:openai";
 import { buildAgentResultEnvelope } from "../_shared/aiPipelineOutcome.ts";
 import { validateServiceInvocationAuth } from "../_shared/invocationAuth.ts";
+import { detectQuoteHandoffIntent } from "../_shared/quoteHandoffIntent.ts";
+import { solarConversationNextTurn, solarIntroduction, nameFromLeadReply, usableLeadName } from "./leaoSolarConversation.ts";
+import { resolveGeocodedServiceArea } from "./serviceAreaGeocode.ts";
 
 const ALLOWED_ORIGIN = Deno.env.get('ALLOWED_ORIGIN')
 if (!ALLOWED_ORIGIN) {
@@ -978,22 +981,42 @@ function inferQuestionKeyFromText(text: string | null | undefined): string | nul
     return null;
 }
 
-function extractLocationSignal(text: string): string | null {
+function extractMonthlyBill(text: string, questionKey: string | null): number | null {
+    const normalized = text.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (normalized.includes('?')) return null;
+    const billText = questionKey === 'bill_value'
+        ? normalized.split(/(?:[,;]\s*|\s+e\s+)(?:eu\s+)?(?:sou de|falo de|moro em|estou em)\b/)[0].trim()
+        : normalized;
+    const mentionsBill = /\b(?:conta de (?:luz|energia)|fatura de energia)\b/.test(normalized);
+    const amountReply = /^(?:entao\s+)?(?:(?:eu\s+)?(?:pago|gasto|(?:to|tou|estou)\s+pagando)\s+)?(?:(?:em media|em torno de|por volta de|cerca de|na faixa de|mais ou menos)\s+)?(?:r\$\s*)?[\d.,]+(?:\s*reais?)?(?:\s+(?:por|ao)\s+mes)?[.!]?$/.test(billText);
+    const hasCurrency = /r\$\s*\d|\d\s*reais?\b/.test(normalized);
+    if (!mentionsBill && !(amountReply && (hasCurrency || questionKey === 'bill_value'))) return null;
+
+    const amounts = [...new Set((billText.replace(/\b\d+(?:[.,]\d+)*\s*kwh\b/g, '').match(/\d+(?:[.,]\d+)*/g) || []))];
+    return amounts.length === 1 ? normalizeMoneyBRL(amounts[0]) : null;
+}
+
+function extractLocationSignal(text: string, questionKey: string | null): string | null {
     const normalized = String(text || '').trim();
     if (!normalized) return null;
 
     const addressLike = normalized.match(/(?:rua|r\.|avenida|av\.|travessa|trav\.|alameda|estrada|rodovia)\s+[^,\n]+/i)?.[0]?.trim();
     if (addressLike) return addressLike;
 
-    const cityLike = normalized.match(/(?:moro em|sou de|cidade[: ]|em)\s+([a-zA-Z\u00c0-\u017f\s'-]{3,})/i)?.[1]?.trim();
-    return cityLike || null;
+    const cityLike = normalized.match(/\b(?:moro em|sou de|falo de|cidade\s*:)\s+([a-zA-Z\u00c0-\u017f '-]{3,})/i)?.[1]?.trim();
+    if (cityLike) return cityLike;
+    if (questionKey === 'location') {
+        return normalized.match(/^em\s+([a-zA-Z\u00c0-\u017f '-]{3,})[.!]?$/i)?.[1]?.trim() || null;
+    }
+    return null;
 }
 
 function extractDeterministicLeadSignals(
     aggregatedText: string,
     currentStage: string,
     lastAssistantText: string,
-    lead: any
+    lead: any,
+    recoveredMonthlyBill: number | null = null,
 ): {
     fields: Record<string, FieldCandidate>;
     stageData: Record<string, any>;
@@ -1028,15 +1051,10 @@ function extractDeterministicLeadSignals(
     const billMatch = normalized.match(/(?:r\\$\\s*|)(\\d{2,5})(?:\\s*reais?)\\b/i);
     let billValue = billMatch?.[1] ? normalizeMoneyBRL(billMatch[1]) : normalizeMoneyBRL(text);
     if (entryStage) {
-        const billMention = /\b(?:conta de (?:luz|energia)|fatura de energia)\b/.test(normalized);
-        const billReply = lastQuestionKey === 'bill_value' && (
-            /^(?:r\$\s*)?[\d.,]+(?:\s*reais?)?[.!]?$/.test(normalized)
-            || /\b(?:pago|pagando|gasto|na faixa de|por volta de|em media|cerca de)\b/.test(normalized)
-        );
-        const amounts = text.replace(/\b\d+(?:[.,]\d+)*\s*kwh\b/gi, '').match(/\d+(?:[.,]\d+)*/g) || [];
-        billValue = (billMention || billReply) && amounts.length === 1 && !text.includes('?')
-            ? normalizeMoneyBRL(amounts[0])
-            : null;
+        const latestLines = text.split('\n').reverse();
+        billValue = latestLines.map(line => extractMonthlyBill(line, lastQuestionKey)).find(value => value !== null)
+            ?? extractMonthlyBill(text, lastQuestionKey)
+            ?? recoveredMonthlyBill;
     }
     if (billValue && billValue > 0) {
         const field = entryStage ? 'conta_luz_mensal' : 'estimated_value_brl';
@@ -1044,14 +1062,14 @@ function extractDeterministicLeadSignals(
         answeredKeys.add('bill_value');
     }
 
-    const kwhMatch = normalized.match(/(\\d{2,5})\\s*kwh\\b/i);
+    const kwhMatch = normalized.match(/(\d{2,5})\s*kwh\b/i);
     const kwhValue = kwhMatch?.[1] ? normalizeKwh(kwhMatch[1]) : null;
     if (kwhValue && kwhValue > 0) {
         fields.consumption_kwh_month = { value: kwhValue, confidence: 'high', source: 'user' };
         answeredKeys.add('consumption_kwh');
     }
 
-    const locationSignal = extractLocationSignal(text);
+    const locationSignal = extractLocationSignal(text, lastQuestionKey);
     if (locationSignal) {
         fields.city = { value: locationSignal, confidence: 'medium', source: 'user' };
         answeredKeys.add('location');
@@ -1124,6 +1142,7 @@ function buildStructuredLeadSnapshot(lead: any, currentStage: string, confirmedB
         : [];
     const entryStage = currentStage === 'novo_lead' || currentStage === 'respondeu';
     const monthlyBill = normalizeMoneyBRL(confirmedBillThisTurn) ?? normalizeMoneyBRL(lead?.conta_luz_mensal);
+    if (monthlyBill && !answeredKeys.includes('bill_value')) answeredKeys.push('bill_value');
     const monthlyBillCents = Math.round((monthlyBill ?? 0) * 100);
 
     return {
@@ -1306,7 +1325,7 @@ type CompanyProfileFacts = {
     headquarters_city?: string | null;
     headquarters_state?: string | null;
     headquarters_address?: string | null;
-    service_area_summary?: string | null;
+    service_radius_km?: number | null;
     business_hours_text?: string | null;
     public_phone?: string | null;
     public_whatsapp?: string | null;
@@ -1333,7 +1352,9 @@ function buildCompanyFactualReply(
     const city = String(companyProfile?.headquarters_city || '').trim();
     const state = String(companyProfile?.headquarters_state || '').trim();
     const address = String(companyProfile?.headquarters_address || '').trim();
-    const serviceArea = String(companyProfile?.service_area_summary || '').trim();
+    const serviceArea = companyProfile?.service_radius_km
+        ? `em um raio de ${companyProfile.service_radius_km} km em linha reta a partir da sede`
+        : '';
     const businessHours = String(companyProfile?.business_hours_text || '').trim();
     const publicPhone = String(companyProfile?.public_phone || '').trim();
     const publicWhatsApp = String(companyProfile?.public_whatsapp || '').trim();
@@ -1701,88 +1722,6 @@ function detectHumanHandoffIntent(
     };
 }
 
-function detectServiceAreaMismatch(
-    text: string,
-    companyProfile: CompanyProfileFacts | null,
-): { triggered: boolean; aiRes: Record<string, any> | null } {
-    if (!companyProfile) return { triggered: false, aiRes: null };
-
-    const serviceArea = String(companyProfile.service_area_summary || '').trim();
-    const hqCity = String(companyProfile.headquarters_city || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-    const hqState = String(companyProfile.headquarters_state || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-
-    if (!serviceArea && !hqCity && !hqState) return { triggered: false, aiRes: null };
-
-    const normalized = String(text || '')
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[̀-ͯ]/g, '');
-
-    // Extract region/UF/state the lead mentions
-    const regionPatterns = [
-        /(?:sou de|moro em|estou em|estamos em|atende(?:m|ndem)? (?:em|no|na|aqui em|aqui no|aqui na)|(?:voce|voces) atende(?:m)? (?:em|no|na|aqui em|aqui no|aqui na)|fica em|localizado em|regiao de|estado de)\s+([a-z]{2,20}(?:\s+[a-z]{2,20})?)/i,
-        /(?:atende(?:m|ndem)?|cobre(?:m)?|atua(?:m)?|trabalha(?:m)?|faz(?:em)?|pega(?:m)?)\s+(?:em|no|na|aqui em|aqui no|aqui na|no estado de|no estado da|na regiao de|em)\s+([a-z]{2,30}(?:\s+[a-z]{2,20})?)/i,
-        /(?:moro em|sou de|estou em|minha casa fica em|minha empresa fica em|minha fazenda fica em|meu sitio fica em|a instalacao (?:e|seria|ficaria) em)\s+([a-za-u]{3,30}(?:\s+[a-za-u]{3,20})?)/i,
-        /(?:de|da|do)\s+(ms|mt|mg|rj|sp|es|rs|sc|pr|go|df|ba|se|al|pe|pb|rn|ce|pi|ma|pa|ap|am|rr|ro|ac|to)(?:\s|$)/i,
-    ];
-
-    let leadRegion: string | null = null;
-    for (const pat of regionPatterns) {
-        const m = normalized.match(pat);
-        if (m?.[1]?.trim()) {
-            leadRegion = m[1].trim();
-            break;
-        }
-    }
-    if (!leadRegion) return { triggered: false, aiRes: null };
-
-    const leadRegionLower = leadRegion.toLowerCase();
-
-    // State abbreviation map (PT → normalized)
-    const ufMap: Record<string, string> = {
-        ms: 'mato grosso do sul', mt: 'mato grosso', mg: 'minas gerais',
-        rj: 'rio de janeiro', sp: 'sao paulo',
-        es: 'espirito santo', rs: 'rio grande do sul', sc: 'santa catarina',
-        pr: 'parana', go: 'goias', df: 'distrito federal',
-        ba: 'bahia', se: 'sergipe', al: 'alagoas', pe: 'pernambuco',
-        pb: 'paraiba', rn: 'rio grande do norte', ce: 'ceara',
-        pi: 'piaui', ma: 'maranhao', pa: 'para', ap: 'amapa',
-        am: 'amazonas', rr: 'roraima', ro: 'rondonia', ac: 'acre', to: 'tocantins',
-    };
-
-    const expandedRegion = ufMap[leadRegionLower] || leadRegionLower;
-    const serviceAreaLower = serviceArea.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-
-    // Check if lead region IS within the service area
-    const isInServiceArea =
-        serviceAreaLower.includes(expandedRegion) ||
-        serviceAreaLower.includes(leadRegionLower) ||
-        hqCity.includes(leadRegionLower) ||
-        hqState.includes(leadRegionLower) ||
-        hqState.includes(expandedRegion) ||
-        // Check if any word from leadRegion matches service area
-        leadRegionLower.split(/\s+/).some((w) => w.length > 2 && serviceAreaLower.includes(w)) ||
-        // Check if hqState matches expanded UF
-        expandedRegion.split(/\s+/).some((w) => w.length > 2 && hqState.includes(w));
-
-    if (isInServiceArea) return { triggered: false, aiRes: null };
-
-    // OUTSIDE service area — block deterministically
-    const areaName = serviceArea || `${hqCity}/${hqState}`;
-    return {
-        triggered: true,
-        aiRes: {
-            action: 'send_message',
-            content:
-                `Entendi! Você está em ${leadRegion}. Nos atendemos exclusivamente ${areaName}. Infelizmente não conseguimos atender sua região no momento. Se conhecer alguém na nossa área de cobertura, pode indicar que a gente ajuda com prazer.`,
-            comment: {
-                text: `Lead mencionou região fora da área de cobertura: ${leadRegion}. Área atendida: ${areaName}.`,
-                type: 'note',
-            },
-        },
-    };
-}
-
 function detectDisinterest(
     text: string,
 ): { triggered: boolean; aiRes: Record<string, any> | null } {
@@ -1880,8 +1819,8 @@ function normalizeHistoryText(message: any, attachmentUrl: string | null): strin
     // Strip audio transcription prefix (🎤) to prevent AI from mimicking the emoji
     text = text.replace(/^🎤\s*/u, '').trim();
     // If only placeholder remained (e.g. "Áudio" or "Áudio (12s)"), provide minimal context
-    if (/^[Áá]udio(\s*\(\d+s?\))?$/i.test(text) || text === '') {
-        return text === '' ? '[áudio sem transcrição]' : '[áudio sem transcrição]';
+    if (/^(?:áudio:\s*)?áudio(?:\s+recebido)?(?:\s*\(\d+\s*s?\))?\.?$/i.test(text) || text === '') {
+        return '[áudio sem transcrição]';
     }
     return text;
 }
@@ -3444,6 +3383,14 @@ Deno.serve(async (req) => {
             return respondNoSend({ skipped: "System Inactive" }, 'system_inactive');
         }
 
+        const quoteHandoffUserId = normalizeOptionalUuidLike(settings.quote_handoff_user_id);
+        const rodrigoMode = leadOrgId === Deno.env.get('LEAO_SOLAR_NOTIFICATION_ORG_ID')
+            && settings.assistant_identity_name === 'Rodrigo';
+        const humanReturnOnly = !!quoteHandoffUserId || rodrigoMode;
+        if (humanReturnOnly && isScheduledTrigger) {
+            return respondNoSend({ skipped: 'lead_follow_up_disabled' }, 'lead_follow_up_disabled');
+        }
+
         const globalAssistantName = normalizeOptionalText(settings?.assistant_identity_name);
         const instanceAssistantName = normalizeOptionalText(instanceData?.assistant_identity_name);
         if (instanceAssistantName) {
@@ -4163,68 +4110,43 @@ Deno.serve(async (req) => {
             }
         }
 
-        if (!isScheduledTrigger && anchorInteractionId) {
-            const mediaWaitMaxRaw = Number.parseInt(Deno.env.get('MEDIA_WAIT_MAX_MS') || '15000', 10);
-            const mediaWaitIntervalRaw = Number.parseInt(Deno.env.get('MEDIA_WAIT_INTERVAL_MS') || '1500', 10);
-            const mediaWaitMaxMs = Number.isFinite(mediaWaitMaxRaw)
-                ? Math.max(1000, Math.min(mediaWaitMaxRaw, 30000))
-                : 15000;
-            const mediaWaitIntervalMs = Number.isFinite(mediaWaitIntervalRaw)
-                ? Math.max(300, Math.min(mediaWaitIntervalRaw, 5000))
-                : 1500;
-
-            const mediaWaitStartedAt = Date.now();
-            let mediaPending = false;
-
-            while (true) {
-                const { data: anchorInteraction, error: anchorInteractionError } = await supabase
-                    .from('interacoes')
-                    .select('id, attachment_type, attachment_ready')
-                    .eq('id', Number(anchorInteractionId))
-                    .eq('lead_id', leadId)
-                    .eq('instance_name', instanceName)
-                    .eq('tipo', 'mensagem_cliente')
-                    .maybeSingle();
-
-                if (anchorInteractionError) {
-                    console.warn(`⚠️ [${runId}] Media wait check failed (non-blocking):`, anchorInteractionError.message);
-                    break;
-                }
-
-                const hasAttachment = Boolean(anchorInteraction?.attachment_type);
-                const isReady = anchorInteraction?.attachment_ready === true;
-                mediaPending = hasAttachment && !isReady;
-
-                if (!mediaPending) {
-                    if (Date.now() - mediaWaitStartedAt >= mediaWaitIntervalMs) {
-                        console.log(`✅ [${runId}] Media wait finished in ${Date.now() - mediaWaitStartedAt}ms for interaction ${anchorInteractionId}.`);
-                    }
-                    break;
-                }
-
-                const elapsedMs = Date.now() - mediaWaitStartedAt;
-                if (elapsedMs >= mediaWaitMaxMs) {
-                    console.warn(`⏱️ [${runId}] Media wait timeout after ${elapsedMs}ms (interaction ${anchorInteractionId}). Proceeding without ready attachment.`);
-                    break;
-                }
-
-                await new Promise((resolve) => setTimeout(resolve, mediaWaitIntervalMs));
-            }
-        }
-
-        // HISTORY SCOPED TO LEAD (the person/conversation), NOT the instance.
-        // Recreating a WhatsApp instance mints a new instance_name; scoping history to it
-        // orphaned the prior conversation and made the AI greet/re-qualify from scratch every
-        // time the instance was recreated. lead_id is unique per person → correct continuity key.
-        const { data: history } = await supabase
+        // Keep the conversation when a WhatsApp instance is recreated. Lead IDs are unique.
+        const loadHistory = () => supabase
             .from('interacoes')
             .select('*')
             .eq('lead_id', leadId)
+            .order('created_at', { ascending: false })
             .order('id', { ascending: false })
-            .limit(30); // Use 30 for context aggregation
+            .limit(30);
+        let { data: history } = await loadHistory();
+
+        if (!isScheduledTrigger && anchorInteractionId) {
+            const maxWait = Math.min(30000, Math.max(1000, Number(Deno.env.get('MEDIA_WAIT_MAX_MS')) || 15000));
+            const interval = Math.min(5000, Math.max(300, Number(Deno.env.get('MEDIA_WAIT_INTERVAL_MS')) || 1500));
+            const deadline = Date.now() + maxWait;
+            const cutoff = (anchorMsgCreatedAt || Date.now()) - BURST_LOOKBACK_S * 1000;
+            const hasPendingInboundMedia = () => {
+                for (const message of history || []) {
+                    if (message.wa_from_me || message.tipo !== 'mensagem_cliente' || Date.parse(message.created_at) < cutoff) break;
+                    if (['audio', 'image'].includes(message.attachment_type) && message.attachment_ready !== true) return true;
+                }
+                return false;
+            };
+            while (hasPendingInboundMedia()) {
+                const remaining = deadline - Date.now();
+                if (remaining <= 0) {
+                    return respondNoSend({ skipped: 'media_pending' }, 'media_pending');
+                }
+                await new Promise(resolve => setTimeout(resolve, Math.min(interval, remaining)));
+                const result = await loadHistory();
+                if (!result.error) history = result.data;
+            }
+        }
+
+        const billBeforeTurn = normalizeMoneyBRL(lead.conta_luz_mensal);
 
         // BURST AGGREGATION: collect consecutive client msgs since last outbound (within 90s)
-        let chatHistory = (history || []).reverse().map((m: any) => {
+        let chatHistory = [...(history || [])].reverse().map((m: any) => {
             const role = m.tipo === 'mensagem_cliente' ? 'user' : 'assistant';
             const attachmentType = String(m?.attachment_type || '').toLowerCase();
             const attachmentUrl = m?.attachment_url ? String(m.attachment_url) : null;
@@ -4258,7 +4180,7 @@ Deno.serve(async (req) => {
                 if (m.wa_from_me || m.tipo !== 'mensagem_cliente') break; // hit an outbound → stop
                 const mTs = new Date(m.created_at).getTime();
                 if (mTs < cutoffTs) break; // too old
-                burstMsgs.push(m.mensagem);
+                burstMsgs.push(normalizeHistoryText(m.mensagem, m.attachment_url));
             }
         }
         burstMsgs.reverse(); // chronological order
@@ -4276,6 +4198,7 @@ Deno.serve(async (req) => {
                 .eq('lead_id', leadId)
                 .eq('wa_from_me', false)
                 .eq('tipo', 'mensagem_cliente')
+                .order('created_at', { ascending: false })
                 .order('id', { ascending: false })
                 .limit(1)
                 .maybeSingle();
@@ -4344,11 +4267,25 @@ Deno.serve(async (req) => {
             }
         }
 
+        let recoveredMonthlyBill: number | null = null;
+        if (!billBeforeTurn && (currentStage === 'novo_lead' || currentStage === 'respondeu')) {
+            let questionKey: string | null = null;
+            for (const message of [...(history || [])].reverse()) {
+                const text = normalizeHistoryText(message.mensagem, message.attachment_url);
+                if (message.tipo === 'mensagem_cliente' && !message.wa_from_me) {
+                    recoveredMonthlyBill = extractMonthlyBill(text, questionKey) ?? recoveredMonthlyBill;
+                } else if (message.tipo === 'mensagem_vendedor') {
+                    questionKey = inferQuestionKeyFromText(text) ?? questionKey;
+                }
+            }
+        }
+
         const deterministicSignals = extractDeterministicLeadSignals(
             lastUserTextAggregated || '',
             currentStage,
             lastAssistantMessageText,
-            lead
+            lead,
+            recoveredMonthlyBill
         );
         if (Object.keys(deterministicSignals.fields).length > 0) {
             const deterministicFieldResult = await executeLeadFieldUpdate(
@@ -4558,18 +4495,22 @@ Deno.serve(async (req) => {
             handoffTargetsCatalogText = '';
         }
 
-        const openAIApiKey = Deno.env.get('OPENAI_API_KEY') || '';
+        const openAIApiKey = Deno.env.get('OPENAI_API_KEY')?.trim() || '';
         const deepseekApiKey = Deno.env.get('DEEPSEEK_API_KEY')?.trim() || '';
-        const replyApiKey = deepseekApiKey || openAIApiKey;
+        const hasImageContext = chatHistory.some(message => Array.isArray(message.content)
+            && message.content.some((part: any) => part.type === 'image_url'));
+        const useDeepSeek = Boolean(deepseekApiKey) && !hasImageContext;
+        const replyApiKey = useDeepSeek ? deepseekApiKey : openAIApiKey
+            || (hasImageContext ? Deno.env.get('OPENAI_TRANSCRIPTION_API_KEY')?.trim() : '');
         const replyClient = replyApiKey ? new OpenAI({
             apiKey: replyApiKey,
-            ...(deepseekApiKey ? { baseURL: 'https://api.deepseek.com' } : {}),
+            ...(useDeepSeek ? { baseURL: 'https://api.deepseek.com' } : {}),
         }) : null;
         const replyOptions = {
-            model: deepseekApiKey ? 'deepseek-flash' : 'gpt-4o',
-            max_tokens: deepseekApiKey ? 1800 : 900,
+            model: useDeepSeek ? 'deepseek-flash' : 'gpt-4o',
+            max_tokens: useDeepSeek ? 1800 : 900,
             response_format: { type: 'json_object' as const },
-            ...(deepseekApiKey ? { thinking: { type: 'disabled' } } : {}),
+            ...(useDeepSeek ? { thinking: { type: 'disabled' } } : {}),
         };
 
         // --- CRM COMMENTS CONTEXT ---
@@ -4645,7 +4586,7 @@ Deno.serve(async (req) => {
             if (kbOrgId) {
                 const { data: companyProfileForName, error: companyNameErr } = await supabase
                     .from('company_profile')
-                    .select('company_name, headquarters_city, headquarters_state, headquarters_address, service_area_summary, business_hours_text, public_phone, public_whatsapp, technical_visit_is_free, technical_visit_fee_notes, supports_financing, supports_card_installments, payment_policy_summary')
+                    .select('company_name, headquarters_city, headquarters_state, headquarters_address, service_radius_km, business_hours_text, public_phone, public_whatsapp, technical_visit_is_free, technical_visit_fee_notes, supports_financing, supports_card_installments, payment_policy_summary')
                     .eq('org_id', kbOrgId)
                     .maybeSingle();
 
@@ -4656,7 +4597,7 @@ Deno.serve(async (req) => {
                         headquarters_city: companyProfileForName?.headquarters_city || null,
                         headquarters_state: companyProfileForName?.headquarters_state || null,
                         headquarters_address: companyProfileForName?.headquarters_address || null,
-                        service_area_summary: companyProfileForName?.service_area_summary || null,
+                        service_radius_km: companyProfileForName?.service_radius_km ?? null,
                         business_hours_text: companyProfileForName?.business_hours_text || null,
                         public_phone: companyProfileForName?.public_phone || null,
                         public_whatsapp: companyProfileForName?.public_whatsapp || null,
@@ -4730,8 +4671,10 @@ Deno.serve(async (req) => {
             if (cp.company_name) parts.push(`NOME_DA_EMPRESA: ${cp.company_name}`);
             const loc = [cp.headquarters_city, cp.headquarters_state].filter(Boolean).join('/');
             if (loc) parts.push(`SEDE: ${loc}${cp.headquarters_address ? ` (${cp.headquarters_address})` : ''}`);
-            if (cp.service_area_summary) {
-                parts.push(`AREA_DE_ATENDIMENTO_EXCLUSIVA: ${cp.service_area_summary} — você NÃO pode atender regiões fora desta área. Se o lead mencionar local fora, informe e encerre o atendimento.`);
+            if (cp.service_radius_km) {
+                parts.push(`RAIO_DE_ATENDIMENTO: ${cp.service_radius_km} km em linha reta desde o município da sede. O raio inclui qualquer estado. Use o resultado do geocódigo quando disponível. Se a localização for ambígua, confirme município e UF. Se estiver fora do raio, informe o limite e ofereça verificar com a equipe.`);
+            } else {
+                parts.push('RAIO_DE_ATENDIMENTO: sem valor configurado. A sede indica a localização da empresa. Se o lead perguntar sobre cobertura, ofereça verificar com a equipe.');
             }
             if (cp.business_hours_text) parts.push(`HORARIO_COMERCIAL: ${cp.business_hours_text}`);
             if (cp.public_phone || cp.public_whatsapp) {
@@ -4921,19 +4864,105 @@ Deno.serve(async (req) => {
         let aiRes: Record<string, any> | null = null;
 
         // --- DETERMINISTIC SAFETY GATES (pre-LLM, pre-company-reply) ---
-        // Priority: handoff > disinterest > service_area > company_factual
+        const handoffText = lastUserTextAggregated || lastUserText || '';
+        const disinterestIntent = isScheduledTrigger ? { triggered: false, aiRes: null } : detectDisinterest(handoffText);
+        const standardSolarIntake = effectiveAgentType === 'standard' && !isScheduledTrigger
+            && ['novo_lead', 'respondeu'].includes(currentStage);
+        const isLeaoSolar = humanReturnOnly && !isScheduledTrigger
+            && ['novo_lead', 'respondeu'].includes(currentStage)
+            && String(companyProfileFacts?.company_name || '').trim().toLowerCase() === 'leão solar';
+        const answeringCity = inferQuestionKeyFromText(lastAssistantMessageText) === 'location'
+            || /de onde (?:voc[eê] )?fala/i.test(lastAssistantMessageText);
+        const serviceLocation = !isScheduledTrigger
+            ? resolveGeocodedServiceArea(handoffText, companyProfileFacts, answeringCity) : null;
+        const priorQuestions: string[] = [];
+        for (const message of history || []) {
+            if (message.tipo === 'mensagem_cliente' && priorQuestions.length) break;
+            if (message.tipo !== 'mensagem_vendedor') continue;
+            priorQuestions.push(String(message.mensagem || ''));
+            if (priorQuestions.length === 2) break;
+        }
+        const nameOnReply = standardSolarIntake && !disinterestIntent.triggered
+            ? nameFromLeadReply(handoffText, serviceLocation ? '' : priorQuestions.join(' ')) : null;
+        let nameJustProvided = false;
+        if (nameOnReply) {
+            const { error: nameError } = await supabase.from('leads').update({
+                nome: nameOnReply,
+                name_source: 'lead_confirmed',
+                name_updated_at: new Date().toISOString(),
+            }).eq('org_id', leadOrgId).eq('id', Number(leadId));
+            if (!nameError) {
+                lead.nome = nameOnReply;
+                lead.name_source = 'lead_confirmed';
+                nameJustProvided = true;
+            }
+        }
+        if ((rodrigoMode || standardSolarIntake) && structuredLeadSnapshot) {
+            structuredLeadSnapshot.nome_confirmado = ['manual', 'lead_confirmed'].includes(lead.name_source)
+                ? usableLeadName(lead.nome) : null;
+        }
+        if (standardSolarIntake && answeringCity && serviceLocation?.city && !serviceLocation.assumedUf && !lead.cidade) {
+            const { error } = await supabase.from('leads')
+                .update({ cidade: serviceLocation.city, uf: serviceLocation.uf })
+                .eq('org_id', leadOrgId).eq('id', Number(leadId));
+            if (!error) lead.cidade = serviceLocation.city;
+        }
+        const headCity = String(companyProfileFacts?.headquarters_city || '');
+        const latestContent = chatHistory[chatHistory.length - 1]?.content;
+        const readingImage = Array.isArray(latestContent) && latestContent.some((part: any) => part.type === 'image_url');
+        const firstPhoto = standardSolarIntake && readingImage && !lastAssistantMessageText;
+        const intro = solarIntroduction(effectiveAssistantIdentityName, companyNameForPrompt);
+        const leaoTurn = standardSolarIntake && !disinterestIntent.triggered && !readingImage && handoffText !== '[áudio sem transcrição]' ? solarConversationNextTurn({
+            text: handoffText,
+            previous: lastAssistantMessageText,
+            assistantName: effectiveAssistantIdentityName,
+            companyName: companyNameForPrompt,
+            leaoSolar: isLeaoSolar,
+            canHandoff: !!quoteHandoffUserId,
+            freeVisit: companyProfileFacts?.technical_visit_is_free === true,
+            nameJustProvided,
+            city: String(lead.cidade || serviceLocation?.city || ''),
+            headquarters: headCity,
+            monthlyBill: normalizeMoneyBRL(lead.conta_luz_mensal),
+            consumption: normalizeKwh(lead.consumo_kwh),
+            mentionedCity: !!deterministicSignals.fields.city || !!serviceLocation?.city,
+            billJustProvided: !!deterministicSignals.fields.conta_luz_mensal && !billBeforeTurn,
+            firstTurn: !lastAssistantMessageText,
+        }) : null;
+        const requestedReturn = !disinterestIntent.triggered ? leaoTurn?.handoff ?? detectQuoteHandoffIntent(handoffText) : null;
+        const quoteRequest = quoteHandoffUserId
+            ? requestedReturn
+            : null;
+        const manualScheduleRequest = humanReturnOnly && !quoteRequest && !disinterestIntent.triggered
+            && !leaoTurn?.reply
+            && (textContainsCallSchedulingIntent(handoffText) || textContainsVisitSchedulingIntent(handoffText));
+        const manualScheduleReply = 'O responsável combina os detalhes de visitas e ligações. Quer que ele fale com você por aqui?';
+        if (quoteRequest) {
+            aiRes = {
+                action: 'send_message',
+                content: rodrigoMode
+                    ? 'Encaminhei seu pedido ao Leonardo. Ele vai continuar o atendimento com você.'
+                    : quoteRequest.whatsapp
+                    ? 'Encaminhei seu pedido ao responsável. Ele vai falar com você por aqui, pelo WhatsApp.'
+                    : 'Encaminhei seu pedido ao responsável. Ele vai continuar o atendimento com você.',
+            };
+        } else if (rodrigoMode && requestedReturn) {
+            aiRes = { action: 'send_message', content: 'Recebi seu pedido. O retorno ainda precisa ser confirmado pela equipe.' };
+        } else if (manualScheduleRequest) {
+            aiRes = { action: 'send_message', content: manualScheduleReply };
+        }
 
-        const humanHandoffGate = !isScheduledTrigger && !aiRes
-            ? detectHumanHandoffIntent(lastUserTextAggregated || lastUserText || '', handoffSellerList)
+        const humanHandoffGate = !isScheduledTrigger && !aiRes && (!rodrigoMode || !!quoteHandoffUserId)
+            ? detectHumanHandoffIntent(handoffText, quoteHandoffUserId
+                ? handoffSellerList.filter(member => member.user_id === quoteHandoffUserId)
+                : handoffSellerList)
             : { triggered: false, aiRes: null };
         if (humanHandoffGate.triggered && humanHandoffGate.aiRes) {
             aiRes = humanHandoffGate.aiRes;
             console.log(`🤝 [${runId}] human_handoff_gate_triggered`);
         }
 
-        const disinterestGate = !isScheduledTrigger && !aiRes
-            ? detectDisinterest(lastUserTextAggregated || lastUserText || '')
-            : { triggered: false, aiRes: null };
+        const disinterestGate = aiRes ? { triggered: false, aiRes: null } : disinterestIntent;
         if (disinterestGate.triggered && disinterestGate.aiRes) {
             aiRes = disinterestGate.aiRes;
             console.log(`🛑 [${runId}] disinterest_gate_triggered`);
@@ -4960,12 +4989,8 @@ Deno.serve(async (req) => {
             }
         }
 
-        const serviceAreaGate = !isScheduledTrigger && !aiRes
-            ? detectServiceAreaMismatch(lastUserTextAggregated || lastUserText || '', companyProfileFacts)
-            : { triggered: false, aiRes: null };
-        if (serviceAreaGate.triggered && serviceAreaGate.aiRes) {
-            aiRes = serviceAreaGate.aiRes;
-            console.log(`📍 [${runId}] service_area_gate_triggered`);
+        if (serviceLocation?.city) {
+            companyProfileBlock += `\nGEOLOCALIZACAO_MUNICIPAL: ${serviceLocation.city}/${serviceLocation.uf}; ${serviceLocation.distance} km em linha reta da sede; cobertura=${serviceLocation.kind}.`;
         }
 
         const deterministicCompanyReply = !isScheduledTrigger && !aiRes
@@ -4977,6 +5002,29 @@ Deno.serve(async (req) => {
                 content: deterministicCompanyReply,
             } as any;
             console.log(`🏢 [${runId}] company_factual_reply_used`);
+        }
+        if (!aiRes && leaoTurn?.reply && serviceLocation?.kind !== 'outside_radius') {
+            aiRes = {
+                action: 'send_message',
+                content: leaoTurn.reply,
+                ...(currentStage === 'novo_lead' ? { target_stage: 'respondeu' } : {}),
+            };
+        }
+        if (!aiRes && serviceLocation && serviceLocation.kind !== 'headquarters') {
+            const { kind, city, uf, headquarters, assumedUf } = serviceLocation;
+            if (kind === 'unresolved') {
+                aiRes = { action: 'send_message', content: 'Me confirma o município e o estado onde ficaria a instalação?' };
+            } else if (kind === 'confirmed') {
+                const place = `${city}/${uf}`;
+                const answer = `${assumedUf ? `Se for ${place}, atendemos aí sim.` : `Atendemos ${place} sim!`} Fica dentro do nosso raio de atendimento de ${serviceLocation.radius} km.`;
+                const askBill = standardSolarIntake && !normalizeMoneyBRL(lead.conta_luz_mensal) && !normalizeKwh(lead.consumo_kwh);
+                aiRes = { action: 'send_message', content: askBill
+                    ? `${answer} || Você prefere me mandar uma foto da conta ou me dizer quanto paga por mês?` : answer };
+            } else if (kind === 'outside_radius') {
+                aiRes = { action: 'send_message', content: `${city}/${uf} fica além do nosso raio habitual de ${serviceLocation.radius} km a partir de ${headquarters}. Quer que eu confira a possibilidade de atendimento com a equipe?` };
+            } else {
+                aiRes = { action: 'send_message', content: `A gente fica em ${headquarters}. Posso verificar com a equipe como fica o atendimento em ${city}/${uf}. Me conta o que você tem em mente pro projeto?` };
+            }
         }
 
         // --- TEST 11: DETERMINISTIC FOLLOWUP TRIGGER ---
@@ -5359,13 +5407,43 @@ Se APENAS dados foram detectados e não há resposta necessária, use action="up
 Se houver transferência de responsável/instância, inclua "handoff" com target_type e alvo válido.
 `;
 
+            if (hasImageContext) {
+                systemPrompt += '\nLeia a imagem anexada quando for pertinente ao pedido atual. Use somente os dados legíveis e peça uma imagem mais nítida se algum dado necessário estiver ilegível.';
+                systemPrompt += '\nSe a imagem do turno atual for uma fatura de energia, preencha em fields todos os dados legíveis: conta_luz_mensal para o total da fatura em reais e consumption_kwh_month para o consumo faturado do mês em kWh. Quando ambos estiverem legíveis, envie os dois campos com value numérico, confidence high e source confirmed. Omita valores ilegíveis. Não use tarifa unitária nem leitura acumulada do medidor como consumo do mês.';
+            }
+            if (standardSolarIntake) {
+                systemPrompt += `\nApresente-se pelo nome configurado e peça o nome do lead na primeira mensagem. Use || para separar a pergunta de quanto paga por mês e de onde fala, apenas se os dados ainda estiverem faltando. Nunca trate o rótulo do WhatsApp como nome. Use só nomes confirmados. Explique energia solar usando os dados recebidos e diferencie projeção de gasto de economia garantida. Só confirme transferência após a tarefa registrada e visite sem custo somente conforme a política da empresa.`;
+            }
+            if (isLeaoSolar) {
+                systemPrompt += '\nNo atendimento do Rodrigo, use a conta ou o consumo e a cidade já informados para explicar o projeto em linguagem de WhatsApp. Faça uma pergunta útil por turno. Com um projeto bem dimensionado, é possível praticamente zerar a cobrança de consumo. Explique que ficam a taxa mínima da concessionária e eventuais encargos. Se a casa é nova e ainda não tem fatura, fale de estimativa pelo uso previsto. Quando o cliente demonstrar interesse, ofereça encaminhar o contato ao Leonardo, técnico que pode explicar como funciona e, se fizer sentido, agendar uma visita sem custo para avaliar o imóvel e preparar o orçamento. Uma disponibilidade informada é preferência para o responsável, não um agendamento confirmado.';
+            }
+            systemPrompt += '\nQuando aparecer [áudio sem transcrição] e o lead não tiver enviado o conteúdo por escrito, diga que não conseguiu entender esse áudio e peça que reenvie ou escreva. Nunca presuma o conteúdo.';
             let completion;
             try {
+                const firstPhotoFormat = firstPhoto ? {
+                    type: 'json_schema' as const,
+                    json_schema: {
+                        name: 'first_invoice',
+                        strict: true,
+                        schema: {
+                            type: 'object',
+                            properties: {
+                                monthly_bill_brl: { type: ['number', 'null'] },
+                                monthly_consumption_kwh: { type: ['number', 'null'] },
+                            },
+                            required: ['monthly_bill_brl', 'monthly_consumption_kwh'],
+                            additionalProperties: false,
+                        },
+                    },
+                } : null;
                 completion = await replyClient.chat.completions.create({
                     ...replyOptions,
-                    messages: [{ role: "system", content: systemPrompt }, ...chatHistory],
+                    ...(firstPhotoFormat ? { response_format: firstPhotoFormat } : {}),
+                    messages: [{ role: "system", content: firstPhoto
+                        ? 'Leia a fatura de energia na imagem atual. Extraia somente total em reais e consumo mensal faturado em kWh visíveis na imagem atual. Use null para dado ausente ou ilegível.'
+                        : systemPrompt }, ...chatHistory],
                 });
-                if (deepseekApiKey && (!completion.choices[0]?.message?.content?.trim() || completion.choices[0]?.finish_reason === 'length')) {
+                if (useDeepSeek && (!completion.choices[0]?.message?.content?.trim() || completion.choices[0]?.finish_reason === 'length')) {
                     console.warn(`[${runId}] Retrying empty or truncated DeepSeek JSON.`);
                     completion = await replyClient.chat.completions.create({
                         ...replyOptions,
@@ -5402,14 +5480,28 @@ Se houver transferência de responsável/instância, inclua "handoff" com target
 
             try {
                 const cleaned = rawContent.replace(/```json/g, '').replace(/```/g, '').trim();
-                aiRes = JSON.parse(cleaned);
+                const parsed = JSON.parse(cleaned);
+                aiRes = firstPhoto ? {
+                    action: 'send_message',
+                    content: typeof parsed.monthly_bill_brl !== 'number' && typeof parsed.monthly_consumption_kwh !== 'number'
+                        ? `${intro} || Não consegui ver o valor na foto. Quanto você paga hoje por mês${lead.cidade ? '?' : ' e de onde você fala?'}`
+                        : lead.cidade ? intro : `${intro} || Aproveitando, de onde você fala?`,
+                    fields: {
+                        ...(typeof parsed.monthly_bill_brl === 'number' ? {
+                            conta_luz_mensal: { value: parsed.monthly_bill_brl, confidence: 'high', source: 'confirmed' },
+                        } : {}),
+                        ...(typeof parsed.monthly_consumption_kwh === 'number' ? {
+                            consumption_kwh_month: { value: parsed.monthly_consumption_kwh, confidence: 'high', source: 'confirmed' },
+                        } : {}),
+                    },
+                } : parsed;
             } catch (err) {
                 console.error('⚠️ JSON Parse Failed. Fallback to raw text.', err);
                 aiRes = { action: 'send_message', content: rawContent };
             }
             const opening = !isScheduledTrigger && !lastAssistantMessageText
                 && (configStageKey === 'novo_lead' || configStageKey === 'respondeu');
-            if (opening && !structuredLeadSnapshot?.valor_medio_conta_brl
+            if (opening && !standardSolarIntake && !structuredLeadSnapshot?.valor_medio_conta_brl
                 && aiRes?.action === 'send_message'
                 && typeof aiRes.content === 'string' && aiRes.content.trim() && !aiRes.content.includes('?')) {
                 aiRes.content = aiRes.content.trim() + ' || Pode me mandar uma foto da conta de luz ou dizer quanto paga em média por mês?';
@@ -5654,7 +5746,7 @@ CORREÇÃO OBRIGATÓRIA:
             textVisitIntent ||
             textOffersVisitTime;
 
-        if (hasSchedulingIntentPrePolicy) {
+        if (hasSchedulingIntentPrePolicy && !leaoTurn?.reply) {
             if (autoSchedulePolicy.mode === 'both_off') {
                 manualReturnModeUsed = true;
                 stageGateBlockReason = stageGateBlockReason || 'manual_return_mode';
@@ -5938,6 +6030,24 @@ CORREÇÃO OBRIGATÓRIA:
             }
         }
 
+        if (humanReturnOnly) {
+            const scheduleStage = ['chamada_agendada', 'visita_agendada'].includes(normalizeStage(aiRes.target_stage));
+            const scheduleAction = !!aiRes.appointment || aiRes.action === 'create_appointment' || scheduleStage;
+            const content = String(aiRes.content || '');
+            const offersTime = /(?:hoje|amanh[ãa]|(?:segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo))[^.!?]{0,25}\b\d{1,2}(?:h(?:\d{2})?|:\d{2})\b/i.test(content)
+                || /(?:posso|podemos|consigo|tenho|temos|prefere|qual)[^.!?]{0,40}(?:hor[áa]rio|per[íi]odo|\d{1,2}(?:h(?:\d{2})?|:\d{2})\b)/i.test(content)
+                || textContainsCallSchedulingIntent(content) || textContainsVisitSchedulingIntent(content);
+            if (scheduleAction) {
+                delete aiRes.appointment;
+                if (scheduleStage) delete aiRes.target_stage;
+                appointmentPrecheckBlockedReason = 'human_scheduling_only';
+            }
+            if (!quoteRequest && (scheduleAction || (offersTime && !leaoTurn?.reply) || manualScheduleRequest)) {
+                aiRes.action = 'send_message';
+                aiRes.content = manualScheduleReply;
+            }
+        }
+
         // --- V6: EXTRACT AND SAVE LEAD FIELDS (side-effect, non-blocking) ---
         if (aiRes.fields && typeof aiRes.fields === 'object' && Object.keys(aiRes.fields).length > 0) {
             try {
@@ -5997,6 +6107,35 @@ CORREÇÃO OBRIGATÓRIA:
             }
         }
 
+        if ((humanReturnOnly || standardSolarIntake) && !leaoTurn?.reply && !quoteRequest && !requestedReturn && !manualScheduleRequest && !disinterestGate.triggered && !humanHandoffGate.triggered
+            && (currentStage === 'novo_lead' || currentStage === 'respondeu')
+            && (deterministicSignals.fields.conta_luz_mensal || aiRes.fields?.conta_luz_mensal)) {
+            const { data: savedBill } = await supabase.from('leads')
+                .select('conta_luz_mensal,consumo_kwh,cidade')
+                .eq('org_id', leadOrgId)
+                .eq('id', leadId)
+                .maybeSingle();
+            const imageTurn = history?.some((message: any) =>
+                String(message.id) === String(anchorInteractionId)
+                && message.attachment_type === 'image' && message.attachment_url);
+            const bill = normalizeMoneyBRL(savedBill?.conta_luz_mensal);
+            const imageBill = imageTurn && normalizeMoneyBRL(aiRes.fields?.conta_luz_mensal?.value) === bill;
+            if (savedBill && bill && (imageBill || (!imageTurn && bill !== billBeforeTurn))) {
+                const projection = buildStructuredLeadSnapshot(savedBill, currentStage);
+                const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+                const imageKwh = Number(aiRes.fields?.consumption_kwh_month?.value);
+                const extraction = imageBill
+                    ? `Na fatura, consta ${brl.format(bill)}${imageKwh > 0 && imageKwh === Number(savedBill.consumo_kwh) ? ` e consumo de ${imageKwh} kWh` : ''}.`
+                    : null;
+                aiRes.action = 'send_message';
+                const explanation = `Se a conta continuar igual, sem reajustes, o gasto será de ${brl.format(projection.gasto_conta_1_ano_brl)} em um ano e ${brl.format(projection.gasto_conta_10_anos_brl)} em dez anos.`;
+                const cityQuestion = savedBill.cidade || structuredLeadSnapshot?.cidade_ou_endereco ? null : 'De onde você fala?';
+                aiRes.content = firstPhoto
+                    ? [intro, [extraction, explanation, cityQuestion].filter(Boolean).join(' ')].join('||')
+                    : [extraction, explanation, cityQuestion].filter(Boolean).join('||');
+            }
+        }
+
         // --- V11: EXTRACT AND SAVE STRUCTURED STAGE DATA (JSONB merge, non-blocking) ---
         const stageDataCandidate = extractStageDataCandidate(aiRes);
         if (stageDataCandidate) {
@@ -6046,7 +6185,37 @@ CORREÇÃO OBRIGATÓRIA:
         }
 
         // --- HANDOFF / ATRIBUICAO SIDE-EFFECT (non-blocking) ---
-        const handoffCandidate = extractLeadHandoffCandidate(aiRes);
+        if (quoteRequest) {
+            const notes = [
+                handoffText,
+                lead.cidade && `Cidade: ${lead.cidade}`,
+                Number(lead.conta_luz_mensal) > 0 && `Conta mensal: R$ ${lead.conta_luz_mensal}`,
+                Number(lead.consumo_kwh) > 0 && `Consumo mensal: ${lead.consumo_kwh} kWh`,
+                quoteRequest.whatsapp && 'Preferência do cliente: WhatsApp.',
+                leaoTurn?.handoff?.availability && `Disponibilidade informada pelo cliente (a confirmar): ${leaoTurn.handoff.availability}`,
+            ].filter(Boolean).join('\n');
+            const { data: taskId, error: quoteError } = await supabase.rpc('record_ai_quote_handoff', {
+                p_org_id: leadOrgId,
+                p_lead_id: Number(leadId),
+                p_interaction_id: Number(anchorInteractionId),
+                p_notes: notes,
+                p_channel: quoteRequest.whatsapp ? 'whatsapp' : null,
+            });
+
+            if (quoteError || !taskId) {
+                console.warn(`[${runId}] Quote handoff failed:`, quoteError?.code || 'missing_task');
+                return respondNoSend({ error: 'quote_handoff_failed' }, 'missing_required_config');
+            }
+            handoffApplied = true;
+            handoffTargetType = 'seller';
+            handoffAssignedToUserId = quoteHandoffUserId;
+            lead.assigned_to_user_id = quoteHandoffUserId;
+            aiRes.quote_handoff_task_id = taskId;
+        }
+
+        const proposedHandoff = quoteRequest ? null : extractLeadHandoffCandidate(aiRes);
+        const handoffCandidate = humanReturnOnly && (!quoteHandoffUserId || proposedHandoff?.userId !== quoteHandoffUserId)
+            ? null : proposedHandoff;
         if (handoffCandidate) {
             try {
                 const handoffResult = await executeLeadHandoff(
@@ -6114,7 +6283,7 @@ CORREÇÃO OBRIGATÓRIA:
         }
 
         // --- V7: FOLLOWUP SIDE-EFFECT (non-blocking) ---
-        const sideEffectTask = aiRes.task && typeof aiRes.task === 'object' && aiRes.task.title;
+        const sideEffectTask = !humanReturnOnly && aiRes.task && typeof aiRes.task === 'object' && aiRes.task.title;
         if (sideEffectTask) {
             try {
                 const v7fResult = await executeCreateFollowup(
@@ -6171,8 +6340,8 @@ CORREÇÃO OBRIGATÓRIA:
         let proposalSkippedReason: string | null = null;
         let proposalId: string | null = null;
 
-        const sideEffectProposal = aiRes.proposal && typeof aiRes.proposal === 'object';
-        const isProposalAction = aiRes.action === 'create_proposal_draft';
+        const sideEffectProposal = !humanReturnOnly && aiRes.proposal && typeof aiRes.proposal === 'object';
+        const isProposalAction = !humanReturnOnly && aiRes.action === 'create_proposal_draft';
 
         if (sideEffectProposal || isProposalAction) {
             try {
@@ -6206,7 +6375,7 @@ CORREÇÃO OBRIGATÓRIA:
         }
 
         // V7: If action is purely create_followup (no outbound message)
-        if (aiRes.action === 'create_followup') {
+        if (!humanReturnOnly && aiRes.action === 'create_followup') {
             try {
                 const v7fResult = await executeCreateFollowup(
                     supabase, leadId, aiRes.task || {}, runId, anchorCreatedAt, anchorInteractionId,
@@ -6261,7 +6430,8 @@ CORREÇÃO OBRIGATÓRIA:
             const burstMode = aggregatedBurstCount > 1;
 
             // Burst safety: never fan out multiple outbound messages for a burst response.
-            const parts = isSimulatedTransport
+            const splitSolarOpening = standardSolarIntake && !lastAssistantMessageText && rawParts[0] === intro;
+            const parts = isSimulatedTransport && !splitSolarOpening
                 ? [singleOutboundContent]
                 : rawParts;
 
@@ -6629,7 +6799,16 @@ CORREÇÃO OBRIGATÓRIA:
             }
         }
 
-        if (didSendOutbound && !isFollowUpTrigger) {
+        if (didSendOutbound && quoteRequest) {
+            const { error } = await supabase.from('leads')
+                .update({ ai_enabled: false, ai_paused_reason: 'handoff:quote_request', ai_paused_at: new Date().toISOString() })
+                .eq('id', Number(leadId))
+                .eq('org_id', leadOrgId)
+                .or('ai_enabled.is.null,ai_enabled.eq.true');
+            if (error) console.warn(`[${runId}] Quote handoff pause failed:`, error.code);
+        }
+
+        if (didSendOutbound && !isFollowUpTrigger && !humanReturnOnly) {
             try {
                 const followUpSchedule = await cancelAndScheduleFollowUp({
                     supabase,

@@ -208,7 +208,7 @@ type ScheduledAgentJob = {
   job_id: string
   org_id: string
   lead_id: number
-  agent_type: 'post_call' | 'follow_up'
+  agent_type: 'post_call' | 'follow_up' | 'media_retry'
   guard_stage: string | null
   payload: Record<string, any>
   created_at: string
@@ -661,7 +661,7 @@ const logScheduledAgentOutcome = async (
   orgId: string,
   leadId: number,
   jobId: string,
-  agentType: 'post_call' | 'follow_up',
+  agentType: ScheduledAgentJob['agent_type'],
   result: Record<string, unknown>,
 ) => {
   await supabase.from('ai_action_logs').insert({
@@ -682,7 +682,7 @@ const logScheduledJobCancellation = async (
   orgId: string,
   leadId: number,
   jobId: string,
-  agentType: 'post_call' | 'follow_up',
+  agentType: ScheduledAgentJob['agent_type'],
   reason: string,
 ) => {
   await supabase.from('ai_action_logs').insert({
@@ -873,6 +873,59 @@ const processPostCallJob = async (supabase: any, job: ScheduledAgentJob, lead: L
 
   await markJobBlocked(supabase, job.job_id, agentResult.reason_code)
   return { result: 'failed' as const, reason: agentResult.reason_code }
+}
+
+const processMediaRetryJob = async (supabase: any, job: ScheduledAgentJob, lead: LeadRow) => {
+  const instanceName = String(job.payload?.instance_name || '')
+  const interactionId = Number(job.payload?.interaction_id)
+  const { data: latest, error } = await supabase.from('interacoes')
+    .select('id')
+    .eq('org_id', job.org_id)
+    .eq('lead_id', lead.id)
+    .eq('instance_name', instanceName)
+    .eq('tipo', 'mensagem_cliente')
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (error) throw error
+  if (lead.ai_enabled === false || !latest || Number(latest.id) !== interactionId) {
+    const reason = lead.ai_enabled === false ? 'ai_paused' : 'media_anchor_superseded'
+    await markJobCancelled(supabase, job.job_id, reason)
+    return { result: 'cancelled', reason }
+  }
+
+  const limit = await checkLimit(supabase, job.org_id, 'included_ai_requests_month', 1)
+  if (!limit.allowed || limit.access_state === 'blocked' || limit.access_state === 'read_only') {
+    await markJobCancelled(supabase, job.job_id, 'billing_limit_reached')
+    return { result: 'cancelled', reason: 'billing_limit_reached' }
+  }
+
+  const { data, error: invokeError } = await supabase.functions.invoke('ai-pipeline-agent', {
+    headers: buildInternalInvokeHeaders(),
+    body: { leadId: lead.id, instanceName, interactionId, triggerType: 'incoming_message' },
+  })
+  if (invokeError) throw invokeError
+  const result = normalizeAgentInvokeResult(data)
+  await logScheduledAgentOutcome(supabase, job.org_id, lead.id, job.job_id, 'media_retry', result)
+  if (result.outcome === 'sent') {
+    await markJobCompleted(supabase, job.job_id, `sent:${result.reason_code}`)
+    try {
+      await recordUsage(supabase, {
+        orgId: job.org_id, userId: lead.user_id, leadId: lead.id, eventType: 'ai_request', quantity: 1,
+        source: 'process-agent-jobs.media_retry', metadata: { interaction_id: interactionId, instance_name: instanceName },
+      })
+    } catch (usageError) {
+      console.warn('Failed to record media retry usage', usageError)
+    }
+    return { result: 'completed', reason: result.reason_code }
+  }
+  if (result.should_retry) {
+    const retry = await markJobFailed(supabase, job.job_id, await loadJobRetryCount(supabase, job.job_id), result.reason_code, Math.max(30, result.next_retry_seconds ?? 30))
+    return { result: retry ? 'deferred' : 'failed', reason: result.reason_code }
+  }
+  await markJobCompleted(supabase, job.job_id, result.reason_code)
+  return { result: 'completed', reason: result.reason_code }
 }
 
 const processFollowUpJob = async (supabase: any, job: ScheduledAgentJob, lead: LeadRow) => {
@@ -1189,6 +1242,7 @@ Deno.serve(async (req: Request) => {
       per_type: {
         post_call: 0,
         follow_up: 0,
+        media_retry: 0,
       },
       errors: [] as Array<{ job_id: string; error: string }>,
     }
@@ -1199,6 +1253,8 @@ Deno.serve(async (req: Request) => {
         summary.per_type.post_call += 1
       } else if (job.agent_type === 'follow_up') {
         summary.per_type.follow_up += 1
+      } else if (job.agent_type === 'media_retry') {
+        summary.per_type.media_retry += 1
       }
 
       try {
@@ -1253,9 +1309,8 @@ Deno.serve(async (req: Request) => {
         }
         // ── End suspension guard ──
 
-        const outcome = job.agent_type === 'post_call'
-          ? await processPostCallJob(supabase, job, lead)
-          : await processFollowUpJob(supabase, job, lead)
+        const processor = { post_call: processPostCallJob, follow_up: processFollowUpJob, media_retry: processMediaRetryJob }[job.agent_type]
+        const outcome = await processor(supabase, job, lead)
 
         if (outcome.result === 'completed') {
           summary.completed += 1

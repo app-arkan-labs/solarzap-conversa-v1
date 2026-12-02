@@ -1,6 +1,6 @@
 ﻿import { createClient } from 'npm:@supabase/supabase-js@2'
 import { buildEmailContent, type TemplateContext } from '../_shared/emailTemplates.ts'
-import { sendEvolutionTextMessage } from '../_shared/evolutionText.ts'
+import { evolutionRequest, normalizeEvolutionPhone, sendEvolutionTextMessage } from '../_shared/evolutionText.ts'
 import {
   resolveInternalNotificationTransport,
   type InternalNotificationTransport,
@@ -300,13 +300,14 @@ async function fetchNotificationSettings(
   return baseResult.data ? normalizeNotificationSettingsRow(baseResult.data as Record<string, unknown>) : null
 }
 
-function formatDateTime(value: unknown): string {
+function formatDateTime(value: unknown, timeZone?: string): string {
   if (!value) return ''
   const date = new Date(String(value))
   if (Number.isNaN(date.getTime())) return ''
   return date.toLocaleString('pt-BR', {
     dateStyle: 'short',
     timeStyle: 'short',
+    timeZone,
   })
 }
 
@@ -461,7 +462,7 @@ async function logDispatch(
   responsePayload: unknown,
   errorMessage: string | null,
 ) {
-  await supabase.from('notification_dispatch_logs').insert({
+  return await supabase.from('notification_dispatch_logs').insert({
     notification_event_id: event.id,
     org_id: event.org_id,
     channel,
@@ -518,6 +519,10 @@ async function processEvent(
   event: NotificationEventRow,
 ) {
   const settings = await fetchNotificationSettings(supabase, event.org_id)
+  if (event.org_id === Deno.env.get('LEAO_SOLAR_NOTIFICATION_ORG_ID')) {
+    await processMemberNotification(supabase, event, settings)
+    return
+  }
   const routing = settings
     ? resolveNotificationRouting({
       enabledNotifications: settings.enabled_notifications,
@@ -712,6 +717,103 @@ async function processEvent(
       last_error: errorText,
     })
     .eq('id', event.id)
+}
+
+async function processMemberNotification(
+  supabase: ReturnType<typeof createClient>,
+  event: NotificationEventRow,
+  settings: NotificationSettingsRow | null,
+) {
+  const update = async (status: string, reason: string | null) => {
+    const { error } = await supabase.from('notification_events').update({
+      status, last_error: reason, locked_at: null, processed_at: new Date().toISOString(),
+    }).eq('id', event.id)
+    if (error) throw new Error('member_notification_status_write_failed')
+  }
+  if (!settings?.enabled_notifications || !settings.enabled_whatsapp) {
+    return await update('canceled', 'member_whatsapp_disabled')
+  }
+  const eventEnabled = {
+    novo_lead: settings.evt_novo_lead,
+    chamada_agendada: settings.evt_chamada_agendada,
+    visita_agendada: settings.evt_visita_agendada,
+  }[event.event_type]
+  if (eventEnabled === false) return await update('canceled', 'event_type_disabled')
+
+  const { data, error } = await supabase.rpc('resolve_member_notification', { p_event_id: event.id })
+  if (error) throw new Error('member_notification_lookup_failed')
+  const target = data as { reason?: string; phones?: string[]; sender?: string; payload?: Record<string, unknown> } | null
+  if (!target?.phones?.length) return await update('canceled', target?.reason || 'member_notification_not_configured')
+  const expectedSender = Deno.env.get('LEAO_SOLAR_NOTIFICATION_SENDER')
+  if (!expectedSender || target.sender !== expectedSender) throw new Error('member_notification_sender_not_authorized')
+
+  const delivered = await fetchSuccessfulDispatches(supabase, event)
+  const phones = [...new Set(target.phones.map(normalizeEvolutionPhone).filter(Boolean))]
+  const pending = phones.filter(phone => !wasRecipientDelivered('whatsapp', phone, delivered))
+  if (!pending.length) return await update('sent', null)
+  const state = await evolutionRequest('/instance/connectionState/' + encodeURIComponent(expectedSender))
+  if (state?.instance?.state !== 'open') throw new Error('member_notification_sender_disconnected')
+
+  const facts = target.payload ?? {}
+  const leadName = String(facts.nome || 'Lead').trim()
+  const origin = String(facts.origin || '').trim().replace(/_/g, ' ')
+  const crmLink = 'Abrir CRM: https://app.solarzap.com.br/'
+  const parts = event.event_type === 'novo_lead'
+    ? ['*Novo lead na Leão Solar*', `*${leadName}* foi atribuído a você.`, origin ? `Origem: ${origin}` : '', facts.campaign ? `Campanha: ${facts.campaign}` : '']
+    : event.event_type === 'retorno_solicitado'
+      ? ['*Retorno solicitado na Leão Solar*', `*${leadName}* aguarda seu retorno.`, String(facts.notes || '').slice(0, 700)]
+      : [`*${event.event_type === 'visita_agendada' ? 'Visita' : 'Ligação'} ${facts.rescheduled ? 'reagendada' : 'agendada'}*`,
+        leadName, formatDateTime(facts.start_at, 'America/Sao_Paulo'), String(facts.title || '').trim(), String(facts.location || '').trim()]
+  let failed: string | null = null
+  for (const phone of pending) {
+    const failure = await dispatchMemberNotification(supabase, event, expectedSender, phone, [...parts, crmLink].filter(Boolean).join('\n\n'))
+    failed = failure ?? failed
+  }
+  if (failed) throw new Error(failed)
+  await update('sent', null)
+}
+
+async function dispatchMemberNotification(
+  supabase: ReturnType<typeof createClient>, event: NotificationEventRow, sender: string, phone: string, text: string,
+) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`member-notification:${event.id}:${phone}`))
+  const bytes = new Uint8Array(digest, 0, 16)
+  bytes[6] = (bytes[6] & 0x0f) | 0x80
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+  const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+  const logs = () => supabase.from('notification_dispatch_logs')
+  const unconfirmed = 'member_notification_delivery_unconfirmed'
+  const rejected = 'member_notification_rejected'
+  const reservation = await logs().upsert({
+    id, org_id: event.org_id, notification_event_id: event.id, channel: 'whatsapp', destination: phone,
+    status: 'failed', error: unconfirmed,
+  }, { onConflict: 'id', ignoreDuplicates: true }).select('id').maybeSingle()
+  if (reservation.error) return 'member_notification_reserve_failed'
+  if (!reservation.data) {
+    const existing = await logs().select('status, error').eq('id', id).single()
+    if (existing.error) return 'member_notification_reserve_lookup_failed'
+    if (existing.data.status === 'success') return null
+    if (existing.data.error !== rejected) return unconfirmed
+    const claimed = await logs().update({ error: unconfirmed }).eq('id', id).eq('error', rejected).select('id').maybeSingle()
+    if (claimed.error || !claimed.data) return unconfirmed
+  }
+
+  let result: any
+  try {
+    result = await sendEvolutionTextMessage(sender, phone, text, false)
+  } catch (error) {
+    const status = Number(error instanceof Error && /^evolution_request_failed:(\d{3}):/.exec(error.message)?.[1])
+    if (status >= 400 && status < 500 && status !== 408) {
+      const { error: releaseError } = await logs().update({ error: rejected, response_payload: { http_status: status } }).eq('id', id)
+      return releaseError ? unconfirmed : rejected
+    }
+    return unconfirmed
+  }
+  // An ambiguous outcome leaves the reservation in place for reconciliation.
+  if (!String(result?.key?.id ?? result?.data?.key?.id ?? '').trim()) return unconfirmed
+  const { error } = await logs().update({ status: 'success', error: null, response_payload: result }).eq('id', id)
+  return error ? unconfirmed : null
 }
 
 function describeWhatsappTransportFailure(transport: InternalNotificationTransport): string {

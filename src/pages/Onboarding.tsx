@@ -22,7 +22,6 @@ type CompanyDraft = {
   elevator_pitch: string;
   headquarters_city: string;
   headquarters_state: string;
-  service_area_summary: string;
   public_phone: string;
   public_whatsapp: string;
 };
@@ -32,7 +31,6 @@ const DEFAULT_COMPANY_DRAFT: CompanyDraft = {
   elevator_pitch: '',
   headquarters_city: '',
   headquarters_state: '',
-  service_area_summary: '',
   public_phone: '',
   public_whatsapp: '',
 };
@@ -126,7 +124,7 @@ export default function Onboarding() {
     void (async () => {
       const { data, error } = await supabase
         .from('company_profile')
-        .select('company_name, elevator_pitch, headquarters_city, headquarters_state, service_area_summary, public_phone, public_whatsapp')
+        .select('company_name, elevator_pitch, headquarters_city, headquarters_state, public_phone, public_whatsapp')
         .eq('org_id', orgId)
         .maybeSingle();
 
@@ -137,7 +135,6 @@ export default function Onboarding() {
           elevator_pitch: String(data.elevator_pitch || ''),
           headquarters_city: String(data.headquarters_city || ''),
           headquarters_state: String(data.headquarters_state || ''),
-          service_area_summary: String(data.service_area_summary || ''),
           public_phone: String(data.public_phone || ''),
           public_whatsapp: String(data.public_whatsapp || ''),
         });
@@ -512,15 +509,6 @@ export default function Onboarding() {
                 onChange={(event) => setCompanyDraft((prev) => ({ ...prev, headquarters_state: event.target.value }))}
                 placeholder="Ex: SP"
                 maxLength={2}
-              />
-            </div>
-            <div className="space-y-2 sm:col-span-2">
-              <Label htmlFor="company-service-area">Área de atendimento</Label>
-              <Input
-                id="company-service-area"
-                value={companyDraft.service_area_summary}
-                onChange={(event) => setCompanyDraft((prev) => ({ ...prev, service_area_summary: event.target.value }))}
-                placeholder="Ex: Grande São Paulo e interior"
               />
             </div>
             <div className="space-y-2">

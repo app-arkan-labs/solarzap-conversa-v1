@@ -61,9 +61,10 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-export async function evolutionRequest(endpoint: string, options: RequestInit = {}) {
+export async function evolutionRequest(endpoint: string, options: RequestInit = {}, retry = true) {
   const { baseUrl, apiKey } = getEvolutionEnv()
-  const { timeoutMs, maxRetries, baseBackoffMs } = resolveEvolutionRequestConfig()
+  const { timeoutMs, maxRetries: configuredRetries, baseBackoffMs } = resolveEvolutionRequestConfig()
+  const maxRetries = retry ? configuredRetries : 0
 
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     const abortController = new AbortController()
@@ -115,6 +116,7 @@ export async function sendEvolutionTextMessage(
   instanceName: string,
   number: string,
   text: string,
+  retry = true,
 ) {
   const normalizedInstanceName = asString(instanceName)
   const normalizedNumber = normalizeEvolutionPhone(number)
@@ -136,5 +138,5 @@ export async function sendEvolutionTextMessage(
       number: normalizedNumber,
       text: normalizedText,
     }),
-  })
+  }, retry)
 }

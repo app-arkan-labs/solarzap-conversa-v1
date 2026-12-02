@@ -92,6 +92,19 @@ describe('pipeline agent jobs contract', () => {
     expect(agent).toContain("Using 'assistente_geral' prompt");
   });
 
+  it('persists pending media retries against the original inbound', () => {
+    const webhook = read('supabase/functions/whatsapp-webhook/index.ts');
+    const worker = read('supabase/functions/process-agent-jobs/index.ts');
+    const migration = read('supabase/migrations/20261202120000_solarzap_retry_pending_media.sql');
+
+    expect(webhook).toContain("agentResult.reason_code === 'media_pending'");
+    expect(webhook).toContain('interaction_id: agentInteractionId');
+    expect(migration).toContain('CREATE UNIQUE INDEX uq_scheduled_agent_jobs_media_anchor');
+    expect(migration).toContain("payload->>'interaction_id'");
+    expect(worker).toContain('Number(latest.id) !== interactionId');
+    expect(worker).toContain("interactionId, triggerType: 'incoming_message'");
+  });
+
   it('whatsapp webhook schedules and cancels follow-up sequence in expected points', () => {
     const webhook = read('supabase/functions/whatsapp-webhook/index.ts');
 
