@@ -3400,18 +3400,26 @@ Deno.serve(async (req) => {
                 interactionId: Number(interactionId) || undefined,
                 jobId: triggerType === 'commercial_flow' ? normalizeOptionalUuidLike(payload.scheduledJobId) ?? undefined : undefined,
                 complete: async (messages, hasImage) => {
-                    const deepseek = !hasImage && Deno.env.get('DEEPSEEK_API_KEY');
-                    const apiKey = deepseek || Deno.env.get('OPENAI_API_KEY')
-                        || (hasImage ? Deno.env.get('OPENAI_TRANSCRIPTION_API_KEY') : '');
+                    const deepseek = !hasImage && Deno.env.get('DEEPSEEK_API_KEY')?.trim();
+                    const apiKey = deepseek || Deno.env.get('OPENAI_API_KEY')?.trim()
+                        || (hasImage ? Deno.env.get('OPENAI_TRANSCRIPTION_API_KEY')?.trim() : '');
                     if (!apiKey) throw new Error('commercial_model_unavailable');
                     const model = deepseek ? 'deepseek-flash' : 'gpt-4o';
                     const client = new OpenAI({
                         apiKey, ...(deepseek ? { baseURL: 'https://api.deepseek.com' } : {}), timeout: 15000, maxRetries: 0,
                     });
-                    const completion = await client.chat.completions.create({
-                        model, messages, temperature: 0, max_tokens: 400, response_format: { type: 'json_object' },
-                    });
-                    return completion.choices[0]?.message.content || '{}';
+                    const options = {
+                        model, messages, temperature: 0, max_tokens: deepseek ? 1800 : 900,
+                        ...(deepseek ? { thinking: { type: 'disabled' } } : {}),
+                    };
+                    let completion = await client.chat.completions.create({ ...options, response_format: { type: 'json_object' } });
+                    if (deepseek && (!completion.choices[0]?.message.content?.trim() || completion.choices[0]?.finish_reason === 'length')) {
+                        completion = await client.chat.completions.create({ ...options, response_format: { type: 'text' } });
+                    }
+                    replyModelUsed = completion.model || model;
+                    const content = completion.choices[0]?.message.content?.trim();
+                    if (!content || completion.choices[0]?.finish_reason === 'length') throw new Error('commercial_model_incomplete');
+                    return content;
                 },
                 contactAt: (from, followup) => {
                     const baseDate = new Date(Math.floor(from.getTime() / 60_000) * 60_000);
