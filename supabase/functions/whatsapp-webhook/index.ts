@@ -1455,8 +1455,9 @@ Deno.serve(async (req: Request) => {
                     try {
                         const { data: leadBefore, error: leadBeforeErr } = await supabase
                             .from('leads')
-                            .select('id, status_pipeline, ai_enabled, follow_up_enabled')
+                            .select('id, status_pipeline, ai_enabled, follow_up_enabled, lead_stage_data')
                             .eq('id', leadIdNum)
+                            .eq('org_id', orgId)
                             .maybeSingle()
 
                         if (leadBeforeErr) {
@@ -1464,9 +1465,10 @@ Deno.serve(async (req: Request) => {
                         } else {
                             leadStage = (leadBefore as any)?.status_pipeline || null
                             leadWasAlreadyPaused = (leadBefore as any)?.ai_enabled === false
-                            leadFollowUpEnabled = (leadBefore as any)?.follow_up_enabled !== false
+                            const commercialOwner = (leadBefore as any)?.lead_stage_data?.commercial_flow
+                            leadFollowUpEnabled = !commercialOwner && (leadBefore as any)?.follow_up_enabled !== false
 
-                            const shouldEvaluatePause = takeoverEnabled && !leadWasAlreadyPaused
+                            const shouldEvaluatePause = !!commercialOwner || (takeoverEnabled && !leadWasAlreadyPaused)
                             let likelyAiEcho = false
 
                             if (shouldEvaluatePause) {
@@ -1494,6 +1496,13 @@ Deno.serve(async (req: Request) => {
                                             return rowText === trimmedText
                                         })
                                     )
+                                    if (commercialOwner && trimmedText && !likelyAiEcho) {
+                                        const { data: reserved } = await supabase.from('scheduled_agent_jobs').select('id')
+                                            .eq('org_id', orgId).eq('lead_id', leadIdNum).eq('agent_type', 'commercial_flow')
+                                            .contains('payload', { instance_name: instanceName, text: trimmedText, send_reserved: true })
+                                            .gte('updated_at', nowMinus45sIso).limit(1)
+                                        likelyAiEcho = !!reserved?.length
+                                    }
                                     likelyAiEchoDetected = likelyAiEcho
                                 } catch (dupErr: any) {
                                     console.warn('Failed to check duplicate outbound before takeover pause:', dupErr?.message || dupErr)
@@ -1702,7 +1711,7 @@ Deno.serve(async (req: Request) => {
                                 console.warn('Failed to log agent_invoke_outcome (whatsapp-webhook):', logErr)
                             }
 
-                            if (agentResult.outcome === 'sent') {
+                            if (agentResult.outcome === 'sent' || agentResult.reason_code === 'commercial_applied') {
                                 try {
                                     await recordUsage(supabase, {
                                         orgId,

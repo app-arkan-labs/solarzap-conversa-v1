@@ -5,6 +5,7 @@ import { validateServiceInvocationAuth } from "../_shared/invocationAuth.ts";
 import { detectQuoteHandoffIntent } from "../_shared/quoteHandoffIntent.ts";
 import { solarConversationNextTurn, solarIntroduction, nameFromLeadReply, usableLeadName } from "./leaoSolarConversation.ts";
 import { resolveGeocodedServiceArea } from "./serviceAreaGeocode.ts";
+import { commercialRoute, runCommercialFlow } from "./commercialFlow.ts";
 
 const ALLOWED_ORIGIN = Deno.env.get('ALLOWED_ORIGIN')
 if (!ALLOWED_ORIGIN) {
@@ -3273,10 +3274,13 @@ Deno.serve(async (req) => {
 
         // 2. CHECK IF AI IS ENABLED FOR THIS INSTANCE
         const instanceSelectExtended = [
+            'org_id',
             'ai_enabled',
             'assistant_identity_name',
             'assistant_prompt_override',
             'assistant_prompt_override_version',
+            'commercial_agent_mode',
+            'commercial_agent_mode_since',
         ].join(', ');
 
         let instanceData: any = null;
@@ -3291,19 +3295,16 @@ Deno.serve(async (req) => {
             instError = initialResp.error;
 
             if (instError && isSchemaMismatchError(instError)) {
-                const fallbackResp = await supabase
+                let fallbackResp: any = await supabase
                     .from('whatsapp_instances')
-                    .select('ai_enabled')
+                    .select('org_id, ai_enabled, assistant_identity_name, assistant_prompt_override, assistant_prompt_override_version')
                     .eq('instance_name', instanceName)
                     .maybeSingle();
-                instanceData = fallbackResp.data
-                    ? {
-                        ...fallbackResp.data,
-                        assistant_identity_name: null,
-                        assistant_prompt_override: null,
-                        assistant_prompt_override_version: 0,
-                    }
-                    : fallbackResp.data;
+                if (fallbackResp.error && isSchemaMismatchError(fallbackResp.error)) {
+                    fallbackResp = await supabase.from('whatsapp_instances').select('org_id, ai_enabled')
+                        .eq('instance_name', instanceName).maybeSingle();
+                }
+                instanceData = fallbackResp.data;
                 instError = fallbackResp.error;
             }
         }
@@ -3338,6 +3339,9 @@ Deno.serve(async (req) => {
                 'lead_without_org_id',
                 'blocked'
             );
+        }
+        if (instanceData.org_id !== leadOrgId) {
+            return respondNoSend({ skipped: 'instance_org_mismatch' }, 'instance_org_mismatch');
         }
 
         // ── Suspension guard: block AI pipeline for suspended orgs ──
@@ -3381,6 +3385,49 @@ Deno.serve(async (req) => {
 
         if (!settings?.is_active) {
             return respondNoSend({ skipped: "System Inactive" }, 'system_inactive');
+        }
+
+        const flow = await commercialRoute({ db: supabase, lead, instance: instanceData, instanceName });
+        if (flow || triggerType === 'commercial_flow') {
+            if (!flow || (triggerType !== 'incoming_message' && triggerType !== 'commercial_flow')) {
+                return respondNoSend({ skipped: 'commercial_exclusive' }, 'commercial_exclusive');
+            }
+            const contactWindow = { ...normalizeFollowUpWindowConfig(settings.follow_up_window_config), preferred_time: null };
+            const dryRun = payload?.dryRun === true || payload?.dry_run === true
+                || payload?.forceSimulatedTransport === true || String(payload?.source || '').toLowerCase() === 'smoke';
+            const result = await runCommercialFlow({
+                db: supabase, lead, settings, instance: instanceData, instanceName, dryRun,
+                interactionId: Number(interactionId) || undefined,
+                jobId: triggerType === 'commercial_flow' ? normalizeOptionalUuidLike(payload.scheduledJobId) ?? undefined : undefined,
+                complete: async (messages, hasImage) => {
+                    const deepseek = !hasImage && Deno.env.get('DEEPSEEK_API_KEY');
+                    const apiKey = deepseek || Deno.env.get('OPENAI_API_KEY')
+                        || (hasImage ? Deno.env.get('OPENAI_TRANSCRIPTION_API_KEY') : '');
+                    if (!apiKey) throw new Error('commercial_model_unavailable');
+                    const model = deepseek ? 'deepseek-flash' : 'gpt-4o';
+                    const client = new OpenAI({
+                        apiKey, ...(deepseek ? { baseURL: 'https://api.deepseek.com' } : {}), timeout: 15000, maxRetries: 0,
+                    });
+                    const completion = await client.chat.completions.create({
+                        model, messages, temperature: 0, max_tokens: 400, response_format: { type: 'json_object' },
+                    });
+                    return completion.choices[0]?.message.content || '{}';
+                },
+                contactAt: from => {
+                    const baseDate = new Date(Math.floor(from.getTime() / 60_000) * 60_000);
+                    return resolveFollowUpScheduledAt({ baseDate, timeZone: settings.timezone || 'America/Sao_Paulo', windowConfig: contactWindow }).scheduledAt;
+                },
+            }, flow);
+            const envelope = buildAgentResultEnvelope({
+                reasonCode: result.reason, messageSent: !!result.sent, runId, triggerType,
+                scheduledJobId: payload.scheduledJobId ?? null,
+                outcome: result.reason === 'media_pending' || result.defer ? 'transient_skip'
+                    : result.sent ? 'sent' : result.reason === 'commercial_delivery_unconfirmed' ? 'blocked' : 'terminal_skip',
+                nextRetrySeconds: result.defer,
+                extras: { commercial_mode: flow.mode, commercial_stage: flow.stage, preview: result.preview },
+            });
+            await persistAgentOutcome(envelope);
+            return new Response(JSON.stringify(envelope), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
         }
 
         const quoteHandoffUserId = normalizeOptionalUuidLike(settings.quote_handoff_user_id);

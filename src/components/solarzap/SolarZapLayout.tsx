@@ -1332,6 +1332,7 @@ export function SolarZapLayout() {
                 return;
               }
 
+              if (contact.stageData?.commercial_flow) return;
               const { error: scheduleError } = await supabase
                 .from('scheduled_agent_jobs')
                 .insert({
