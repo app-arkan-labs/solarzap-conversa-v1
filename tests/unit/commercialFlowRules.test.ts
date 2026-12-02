@@ -22,6 +22,12 @@ describe('commercial flow rules', () => {
     expect(mergeFacts(blank, { intent: 'continue', bill: 254.81, billEvidence: 'fatura' }, '', false).bill).toBeNull();
   });
 
+  it('recovers a literal street and number when the extracted address was reformatted', () => {
+    const result = { intent: 'continue', address: 'Rua das Flores, nº 45, Maringá/PR' };
+    expect(mergeFacts(blank, result, 'Meu imóvel é na Rua das Flores 45, em Maringá, PR.', false).address).toBe('Rua das Flores 45');
+    expect(mergeFacts(blank, result, 'Não é na Rua das Flores 45.', false).address).toBeNull();
+  });
+
   it('separates morning and afternoon options and allows a single availability', () => {
     const zone = 'America/Sao_Paulo';
     const options = ['2026-12-03T12:00:00.000Z', '2026-12-03T12:30:00.000Z', '2026-12-03T20:00:00.000Z'];

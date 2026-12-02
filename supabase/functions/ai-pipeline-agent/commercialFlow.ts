@@ -6,7 +6,7 @@ import {
   commercialConfig, isCommercialMode, validateCommercialConfig,
   type CommercialConfig, type CommercialMode, type CommercialTextKey,
 } from '../_shared/commercialFlowConfig.ts';
-import { appointmentOptions, classifyDistance, confirmationDueAt, confirmedSlot, localDay, mergeFacts, missingFields, type CommercialFacts, type CommercialInterpretation } from './commercialFlowRules.ts';
+import { appointmentOptions, classifyDistance, confirmationDueAt, confirmedSlot, explicitlyAcceptedEducation, localDay, mergeFacts, missingFields, type CommercialFacts, type CommercialInterpretation } from './commercialFlowRules.ts';
 
 type Kind = 'send' | 'education' | 'education_timeout' | 'qualification_followup';
 type Stage = 'qualification' | 'education' | 'education_reply' | 'distance' | 'timing' | 'visit_interest' | 'slot' | 'authority' | 'closed';
@@ -279,7 +279,9 @@ export async function runCommercialFlow(ctx: Context, initial: Flow): Promise<Ou
       turn = faq ? { state, job: send(faq, { next: 'education', position, minutes: config.education[position]?.minutes ?? 0 }) }
         : { state, job: { kind: 'education', position }, due: minutesAfter(now, config.education[position]?.minutes ?? 0) };
     } else if (state.stage === 'education_reply') {
-      if (result.intent === 'yes' || state.educationAccepted) turn = state.mode === 'presales' ? await reachTiming() : await offer('call');
+      if (result.intent === 'yes' || (result.intent === 'continue' && explicitlyAcceptedEducation(text)) || state.educationAccepted) {
+        turn = state.mode === 'presales' ? await reachTiming() : await offer('call');
+      }
       else if (state.negative && !faq) turn = await transfer('educacao_sem_avanco');
       else {
         const question = faq ? [faq, format('educationQuestion')].join('\n\n') : format('educationClarification');

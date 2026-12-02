@@ -102,6 +102,14 @@ describe('commercial flow decisions with fixed effects', () => {
     expect(stopped.preview?.effect).toBeUndefined();
   });
 
+  it('treats an explicit acceptance as positive when the classifier returns continue', async () => {
+    model.answer = { intent: 'continue' };
+    const accepted = await fixture({ text: 'Sim, faz sentido. Quero conversar com vocês.' })();
+    expect(accepted.preview?.effect?.task).toBe('Ligar para o lead');
+    const conditional = await fixture({ text: 'Sim, mas não quero marcar agora.' })();
+    expect(conditional.preview?.effect).toBeUndefined();
+  });
+
   it('uses distance before timing and carries the context of future leads', async () => {
     model.answer = { intent: 'yes' };
     expect((await fixture({ mode: 'presales', automaticVisit: true })()).preview?.state.stage).toBe('timing');

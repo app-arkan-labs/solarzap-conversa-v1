@@ -18,6 +18,18 @@ const fullAddress = (value: string | null) => !!value && /[\p{L}]{3}/u.test(valu
   && !/^cep\s*[:\s]*\d{5}[-\s]?\d{3}$/i.test(value)
   && (/(?:^|\D)\d{1,6}(?:\D|$)/.test(value) || /\bs\s*\/\s*n\b|sem número/i.test(value));
 
+function explicitStreetAddress(message: string): string | null {
+  if (/\b(?:nao (?:e|fica|moro)|endereco errado)\b/.test(normalize(message))) return null;
+  const matches = [...message.matchAll(/\b(?:rua|avenida|av\.|travessa|alameda|estrada|rodovia|praça)\s+[\p{L}][\p{L}\p{M} .'-]{1,100}?\s*,?\s*(?:(?:n[º°o]\.?|número)\s*)?(?:\d{1,6}|s\s*\/\s*n|sem número)(?=[\s,.!?;]|$)/giu)];
+  return matches.length === 1 ? matches[0][0] : null;
+}
+
+export function explicitlyAcceptedEducation(message: string): boolean {
+  const words = normalize(message);
+  return /^(?:sim(?: faz sentido)?|faz sentido|pode prosseguir|quero prosseguir)(?:$| (?:quero|vamos|pode|gostaria) )/.test(words)
+    && !/\b(?:nao|mas|porem|talvez|se)\b/.test(words);
+}
+
 const stateNames: Record<string, string> = {
   AC: 'Acre', AL: 'Alagoas', AP: 'Amapá', AM: 'Amazonas', BA: 'Bahia', CE: 'Ceará', DF: 'Distrito Federal',
   ES: 'Espírito Santo', GO: 'Goiás', MA: 'Maranhão', MT: 'Mato Grosso', MS: 'Mato Grosso do Sul',
@@ -45,7 +57,8 @@ export function mergeFacts(previous: CommercialFacts, result: CommercialInterpre
   });
   const supportedBill = (image && normalize(evidence) === 'fatura')
     || (!!witnessed(evidence, message, 180) && !/\bkwh\b/i.test(evidence) && values.includes(parsed));
-  const address = witnessed(result.address, message, 300);
+  const declaredAddress = witnessed(result.address, message, 300);
+  const address = fullAddress(declaredAddress) ? declaredAddress : !previous.address ? explicitStreetAddress(message) : null;
   const distinctAddress = address && fullAddress(address);
   const city = witnessed(result.city, message, 100);
   const uf = text(result.uf).toUpperCase();
