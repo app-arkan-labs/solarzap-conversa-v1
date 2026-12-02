@@ -588,7 +588,7 @@ export default function AdminMembersPage({ embedded = false }: AdminMembersPageP
                         </td>
                         <td className="py-3 text-right">
                           <div className="inline-flex items-center gap-2">
-
+                            <FloatingSave dirty={dirty} saving={submittingByUserId[member.user_id] === true} onSave={() => handleSaveMember(member)} />
                             <Button
                               size="sm"
                               variant="ghost"

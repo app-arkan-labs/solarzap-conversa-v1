@@ -73,6 +73,7 @@ test.beforeAll(async () => {
     email: state.ownerEmail,
     password: state.ownerPassword,
     email_confirm: true,
+    user_metadata: { full_name: 'Owner M8 E2E' },
   });
 
   if (createdOwner.error || !createdOwner.data.user?.id) {
@@ -85,6 +86,9 @@ test.beforeAll(async () => {
     id: state.orgId,
     name: `M8 E2E Org ${suffix}`,
     owner_id: state.ownerUserId,
+    plan: 'start',
+    subscription_status: 'active',
+    plan_limits: { max_members: 2 },
   });
   if (orgErr) {
     throw new Error(`Failed to create M8 org: ${orgErr.message}`);
@@ -99,10 +103,24 @@ test.beforeAll(async () => {
   if (membershipErr) {
     throw new Error(`Failed to create M8 owner membership: ${membershipErr.message}`);
   }
+
+  const { error: onboardingErr } = await admin.from('onboarding_progress').insert({
+    user_id: state.ownerUserId,
+    org_id: state.orgId,
+    current_step: 'complete',
+    completed_steps: ['profile', 'organization', 'install', 'explore'],
+    skipped_steps: [],
+    tour_completed_tabs: [],
+    is_complete: true,
+    guided_tour_status: 'dismissed',
+    guided_tour_version: 'v2-global-01',
+  });
+  if (onboardingErr) throw new Error(`Failed to create M8 onboarding state: ${onboardingErr.message}`);
 });
 
 test.afterAll(async () => {
   if (state.orgId) {
+    await admin.from('onboarding_progress').delete().eq('org_id', state.orgId);
     await admin.from('organization_members').delete().eq('org_id', state.orgId);
     await admin.from('organizations').delete().eq('id', state.orgId);
   }
