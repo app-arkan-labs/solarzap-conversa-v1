@@ -387,7 +387,7 @@ async function enforcePolicy(
     throw { status: 403, code: 'insufficient_role' };
   }
 
-  if (permission.requireMfa && aal !== 'aal2') {
+  if (permission.requireMfa && aal !== 'aal2' && Deno.env.get('ADMIN_MFA_EXEMPT_USER_ID') !== userId) {
     throw { status: 403, code: 'mfa_required' };
   }
 

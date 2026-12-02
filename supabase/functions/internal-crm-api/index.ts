@@ -678,7 +678,7 @@ async function resolveAdminIdentity(
   const systemRole = String(data.system_role) as SystemRole;
   const crmRole = String(data.crm_role || 'none') as CrmRole;
 
-  if (permission.requireMfa && aal !== 'aal2') {
+  if (permission.requireMfa && aal !== 'aal2' && Deno.env.get('ADMIN_MFA_EXEMPT_USER_ID') !== userId) {
     throw { status: 403, code: 'mfa_required' };
   }
 
