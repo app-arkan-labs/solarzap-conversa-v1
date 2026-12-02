@@ -6,9 +6,11 @@ import {
   getServiceClient,
 } from '../_shared/billing.ts';
 import { getStripeClient, resolveAppUrl } from '../_shared/stripe.ts';
+import { openSolarZapCheckout } from '../_shared/solarzapStripeBilling.ts';
 
 type CheckoutPayload = {
   org_id?: string;
+  invite_code?: string;
   org_name?: string;
   plan_key?: string;
   trial_days?: number;
@@ -70,12 +72,25 @@ Deno.serve(async (req) => {
     const payload = (await req.json().catch(() => ({}))) as CheckoutPayload;
     const user = await getAuthenticatedUser(req);
     const serviceClient = getServiceClient();
-    const stripe = getStripeClient();
-
     const planKey = String(payload.plan_key || '').trim();
     if (!planKey) {
       return json(corsHeaders, 400, { ok: false, error: 'missing_plan_key' });
     }
+    if (planKey === 'solarzap') {
+      const orgId = String(payload.org_id || '');
+      if (!/^[0-9a-f-]{36}$/i.test(orgId)) {
+        return json(corsHeaders, 400, { ok: false, error: 'missing_org_id' });
+      }
+      try {
+        const result = await openSolarZapCheckout(serviceClient, orgId, user.id, user.email, payload.invite_code);
+        return json(corsHeaders, result.status, result.url
+          ? { ok: true, org_id: orgId, checkout_url: result.url }
+          : { ok: false, error: result.error });
+      } catch {
+        return json(corsHeaders, 500, { ok: false, error: 'solarzap_checkout_failed' });
+      }
+    }
+    const stripe = getStripeClient();
     const trialDays = normalizeTrialDays(payload.trial_days);
 
     const { data: plan, error: planError } = await serviceClient
@@ -102,11 +117,14 @@ Deno.serve(async (req) => {
     if (orgId) {
       const { data: orgGuard } = await serviceClient
         .from('organizations')
-        .select('status')
+        .select('status, plan')
         .eq('id', orgId)
         .single();
       if (orgGuard?.status === 'suspended') {
         return json(corsHeaders, 403, { ok: false, error: 'org_suspended', message: 'Conta suspensa — checkout bloqueado' });
+      }
+      if (orgGuard?.plan === 'solarzap') {
+        return json(corsHeaders, 403, { ok: false, error: 'solarzap_checkout_required' });
       }
     }
     // ── End suspension guard ──

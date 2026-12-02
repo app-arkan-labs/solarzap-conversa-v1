@@ -15,6 +15,7 @@ import {
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/lib/supabase';
 import { isUnlimitedBillingBypass } from '@/lib/billingBlocker';
+import SolarZapSubscription from '@/components/billing/SolarZapSubscription';
 
 /* ── constants ──────────────────────────────────────────────────── */
 
@@ -161,7 +162,7 @@ export default function Pricing() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { toast } = useToast();
-  const { user, orgId } = useAuth();
+  const { user, orgId, loading } = useAuth();
   const autoCheckoutRef = useRef<string | null>(null);
   const [busyPlan, setBusyPlan] = useState<string | null>(null);
   const [openingPortal, setOpeningPortal] = useState(false);
@@ -179,6 +180,7 @@ export default function Pricing() {
   }, [billingQuery.isLoading, billing, navigate]);
 
   const rawPlan = String(billing?.plan_key || '').trim() || null;
+  const showSolarZap = !user || !orgId || rawPlan === 'solarzap';
   const billingStatus = String(billing?.subscription_status || '').toLowerCase();
   // Plano só é considerado "atual" se a subscription foi de fato confirmada (não pending_checkout)
   const currentPlan = billingStatus === 'pending_checkout' ? null : rawPlan;
@@ -303,14 +305,14 @@ export default function Pricing() {
   }, [navigate, orgId, selectedTrialDays, toast, user]);
 
   useEffect(() => {
-    if (!autoCheckoutRequested || !targetPlan || !user) return;
+    if (showSolarZap || !rawPlan || !autoCheckoutRequested || !targetPlan || !user) return;
 
     const runKey = `${targetPlan}:${selectedTrialDays}`;
     if (autoCheckoutRef.current === runKey) return;
     autoCheckoutRef.current = runKey;
 
     void handleUpgrade(targetPlan, selectedTrialDays);
-  }, [autoCheckoutRequested, handleUpgrade, selectedTrialDays, targetPlan, user]);
+  }, [autoCheckoutRequested, handleUpgrade, rawPlan, selectedTrialDays, showSolarZap, targetPlan, user]);
 
   const handleOpenPortal = async () => {
     try {
@@ -323,6 +325,16 @@ export default function Pricing() {
       setOpeningPortal(false);
     }
   };
+
+  if (loading || billingQuery.isLoading) return null;
+
+  if (showSolarZap) {
+    return (
+      <main className="app-shell-bg min-h-screen px-4 py-12">
+        <div className="mx-auto max-w-xl"><SolarZapSubscription /></div>
+      </main>
+    );
+  }
 
   return (
     <div className="app-shell-bg min-h-screen text-foreground overflow-y-auto">

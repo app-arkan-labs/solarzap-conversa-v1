@@ -56,6 +56,14 @@ export default function BillingBanner({ billing }: { billing: OrgBillingInfo | n
   }
 
   if (billing.subscription_status === 'trialing' && billing.trial_ends_at) {
+    if (billing.plan_key === 'solarzap') {
+      return (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-background px-4 py-2.5 text-sm">
+          <span>Período gratuito até {new Date(billing.trial_ends_at).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}.</span>
+          <button onClick={() => navigate('/billing')} className="font-medium text-primary">Gerenciar assinatura</button>
+        </div>
+      );
+    }
     const daysLeft = Math.max(0, Math.ceil((new Date(billing.trial_ends_at).getTime() - Date.now()) / 86_400_000));
     const isUrgent = daysLeft <= 2;
     return (

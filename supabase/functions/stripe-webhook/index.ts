@@ -1,7 +1,8 @@
 import Stripe from 'npm:stripe';
 import { resolveRequestCors } from '../_shared/cors.ts';
 import { appendBillingTimeline, getServiceClient } from '../_shared/billing.ts';
-import { getStripeClient, getStripeWebhookSecret } from '../_shared/stripe.ts';
+import { getSolarZapStripeClient, getStripeClient, getStripeWebhookSecret } from '../_shared/stripe.ts';
+import { syncSolarZapStripeEvent } from '../_shared/solarzapStripeBilling.ts';
 
 function json(corsHeaders: Record<string, string>, status: number, body: Record<string, unknown>) {
   return new Response(JSON.stringify(body), {
@@ -434,6 +435,31 @@ async function handleInternalCrmStripeEvent(
 }
 
 Deno.serve(async (req) => {
+  if (new URL(req.url).searchParams.get('scope') === 'solarzap') {
+    if (req.method !== 'POST') return json({}, 405, { ok: false });
+    const secret = Deno.env.get('SOLARZAP_STRIPE_WEBHOOK_SECRET');
+    if (!secret) return json({}, 503, { ok: false, error: 'webhook_not_configured' });
+    const stripe = getSolarZapStripeClient();
+    let event: Stripe.Event;
+    try {
+      event = await stripe.webhooks.constructEventAsync(
+        await req.text(), req.headers.get('stripe-signature') || '', secret,
+      );
+    } catch {
+      return json({}, 400, { ok: false, error: 'invalid_signature' });
+    }
+    const liveMode = /^(sk|rk)_live_/.test(Deno.env.get('SOLARZAP_STRIPE_SECRET_KEY') || '');
+    if (event.livemode !== liveMode) return json({}, 400, { ok: false, error: 'stripe_mode_mismatch' });
+
+    try {
+      const handled = await syncSolarZapStripeEvent(getServiceClient(), stripe, event);
+      return json({}, 200, { ok: true, handled });
+    } catch (error) {
+      console.error('solarzap_stripe_event_failed', event.id, event.type, error instanceof Error && error.name);
+      return json({}, 500, { ok: false, error: 'solarzap_stripe_event_failed' });
+    }
+  }
+
   const cors = resolveRequestCors(req);
   const corsHeaders = cors.corsHeaders;
 

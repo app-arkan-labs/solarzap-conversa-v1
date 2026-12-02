@@ -110,6 +110,7 @@ export function useOrgBillingInfo(enabled = true) {
 
 export async function createPlanCheckoutSession(input: {
   planKey: string;
+  inviteCode?: string;
   orgId?: string | null;
   orgName?: string;
   trialDays?: number;
@@ -131,6 +132,7 @@ export async function createPlanCheckoutSession(input: {
   const { data, error } = await supabase.functions.invoke('stripe-checkout', {
     body: {
       plan_key: input.planKey,
+      ...(input.inviteCode ? { invite_code: input.inviteCode } : {}),
       ...(input.orgId ? { org_id: input.orgId } : {}),
       ...(resolvedOrgName ? { org_name: resolvedOrgName } : {}),
       ...(typeof input.trialDays === 'number' ? { trial_days: input.trialDays } : {}),

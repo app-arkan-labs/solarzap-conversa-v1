@@ -25,6 +25,7 @@ const PLAN_META: Record<string, {
   start: { label: 'Start', icon: Zap,      gradient: 'from-blue-500 to-indigo-600' },
   pro:   { label: 'Pro',   icon: Crown,    gradient: 'from-primary to-secondary' },
   scale: { label: 'Scale', icon: Sparkles, gradient: 'from-violet-500 to-purple-700' },
+  solarzap: { label: 'SolarZap', icon: Zap, gradient: 'from-primary to-secondary' },
 };
 
 const STATUS_MAP: Record<string, { label: string; color: string; dot: string }> = {
@@ -111,9 +112,10 @@ export function MeuPlanoView() {
   const billing = billingQuery.data;
 
   const rawPlanKey = (billing?.plan_key || 'free').toLowerCase();
+  const isSolarZap = rawPlanKey === 'solarzap';
   const status = billing?.subscription_status || 'none';
   // Se pending_checkout, tratar como sem plano — plano só é confirmado após checkout concluído
-  const planKey = status === 'pending_checkout' ? 'free' : rawPlanKey;
+  const planKey = status === 'pending_checkout' && !isSolarZap ? 'free' : rawPlanKey;
   const meta = PLAN_META[planKey] || PLAN_META.free;
   const PlanIcon = meta.icon;
   const statusInfo = STATUS_MAP[status] || STATUS_MAP.none;
@@ -255,11 +257,13 @@ export function MeuPlanoView() {
                       </h2>
                       <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-0.5 text-xs font-semibold ${statusInfo.color}`}>
                         <span className={`h-1.5 w-1.5 rounded-full ${statusInfo.dot}`} />
-                        {statusInfo.label}
+                        {isSolarZap && isTrial ? 'Período gratuito' : statusInfo.label}
                       </span>
                     </div>
                     <p className="mt-1 text-sm text-muted-foreground">
-                      {isTrial && trialDays !== null
+                      {isSolarZap && isTrial && billing?.trial_ends_at
+                        ? `Primeira renovação em ${new Date(billing.trial_ends_at).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`
+                        : isTrial && trialDays !== null
                         ? `Trial ativo — ${trialDays} dia${trialDays !== 1 ? 's' : ''} restante${trialDays !== 1 ? 's' : ''}`
                         : status === 'past_due'
                           ? 'Pagamento pendente — atualize seus dados de cobrança'
@@ -278,7 +282,7 @@ export function MeuPlanoView() {
 
                 {isAdminOrOwner && (
                   <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-shrink-0 sm:justify-end">
-                    {hasActiveSubscription && (
+                    {!isSolarZap && hasActiveSubscription && (
                       <Button variant="outline" size="sm" onClick={handleOpenBillingPortal} disabled={billingBusy} className="w-full gap-1.5 sm:w-auto">
                         <ExternalLink className="h-3.5 w-3.5" />
                         Portal Stripe
@@ -286,7 +290,7 @@ export function MeuPlanoView() {
                     )}
                     <Button size="sm" onClick={() => navigate('/pricing')} className="w-full gap-1.5 sm:w-auto">
                       <TrendingUp className="h-3.5 w-3.5" />
-                      Ver planos
+                      {isSolarZap ? 'Gerenciar assinatura' : 'Ver planos'}
                     </Button>
                   </div>
                 )}
@@ -379,7 +383,7 @@ export function MeuPlanoView() {
           )}
 
           {/* ─── 5. Cancel plan flow ─── */}
-          {isAdminOrOwner && hasActiveSubscription && (
+          {!isSolarZap && isAdminOrOwner && hasActiveSubscription && (
             <div className="rounded-2xl border border-border/50 bg-background shadow-sm">
               <div className="px-6 py-5 sm:px-8">
                 {cancelStep === 'idle' && (

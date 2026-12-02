@@ -880,7 +880,7 @@ async function handleCreateOrgWithUser(
   const orgNameInput = toTrimmedString(payload.org_name);
   const resolvedPlan = await getPlanLimitsByKey(adminClient, toTrimmedString(payload.plan) || 'unlimited');
   const isUnlimited = resolvedPlan.plan === 'unlimited';
-  const startTrial = !isUnlimited && payload.start_trial === true;
+  const startTrial = !isUnlimited && resolvedPlan.plan !== 'solarzap' && payload.start_trial === true;
 
   let user = await findAuthUserByEmail(adminClient, email);
   let tempPassword: string | null = null;
@@ -1253,6 +1253,9 @@ async function handleUpdateOrgPlan(
 
   const plan = toTrimmedString(payload.plan);
   if (!plan) throw { status: 400, code: 'invalid_plan' };
+  if (plan === 'solarzap') {
+    throw { status: 400, code: 'solarzap_managed_by_stripe', message: 'A assinatura SolarZap é ativada pelo Checkout da Stripe.' };
+  }
 
   const limits = payload.limits ?? {};
   if (typeof limits !== 'object' || limits === null || Array.isArray(limits)) {
@@ -1272,6 +1275,11 @@ async function handleUpdateOrgPlan(
   }
 
   const before = await fetchOrganizationState(adminClient, orgId);
+  if (before.plan === 'solarzap') {
+    const { data: billing, error } = await adminClient.from('organizations').select('stripe_checkout_session_id').eq('id', orgId).single();
+    if (error) throw { status: 500, code: 'org_billing_lookup_failed' };
+    if (billing?.stripe_checkout_session_id) throw { status: 409, code: 'solarzap_managed_by_stripe', message: 'Gerencie a assinatura SolarZap pelo portal da Stripe.' };
+  }
   const { data: updated, error: updateError } = await adminClient
     .from('organizations')
     .update(updatePayload)

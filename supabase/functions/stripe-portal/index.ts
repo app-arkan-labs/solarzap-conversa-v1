@@ -1,6 +1,6 @@
 import { resolveRequestCors } from '../_shared/cors.ts';
 import { getAuthenticatedUser, getServiceClient, resolveOrgMembership } from '../_shared/billing.ts';
-import { getStripeClient, resolveAppUrl } from '../_shared/stripe.ts';
+import { getSolarZapStripeClient, getStripeClient, resolveAppUrl } from '../_shared/stripe.ts';
 
 type Payload = {
   org_id?: string;
@@ -30,9 +30,18 @@ Deno.serve(async (req) => {
     const payload = (await req.json().catch(() => ({}))) as Payload;
     const user = await getAuthenticatedUser(req);
     const serviceClient = getServiceClient();
-    const stripe = getStripeClient();
-
     const membership = await resolveOrgMembership(serviceClient, user.id, payload.org_id ?? null);
+    if (!['owner', 'admin'].includes(membership.role)) {
+      return json(corsHeaders, 403, { ok: false, error: 'billing_role_required' });
+    }
+    const { data: org, error: orgError } = await serviceClient.from('organizations')
+      .select('plan, stripe_subscription_id').eq('id', membership.orgId).single();
+    if (orgError) throw new Error('billing_org_lookup_failed');
+    const solarZap = org?.plan === 'solarzap';
+    const configuration = solarZap ? Deno.env.get('SOLARZAP_STRIPE_PORTAL_CONFIGURATION_ID') : undefined;
+    if (solarZap && (!configuration || !org.stripe_subscription_id)) {
+      return json(corsHeaders, 409, { ok: false, error: 'solarzap_portal_unavailable' });
+    }
     const { data: stripeCustomer } = await serviceClient
       .from('stripe_customers')
       .select('stripe_customer_id')
@@ -43,9 +52,12 @@ Deno.serve(async (req) => {
       return json(corsHeaders, 404, { ok: false, error: 'stripe_customer_not_found' });
     }
 
+    const stripe = solarZap ? getSolarZapStripeClient() : getStripeClient();
     const session = await stripe.billingPortal.sessions.create({
       customer: stripeCustomer.stripe_customer_id,
-      return_url: payload.return_url || `${resolveAppUrl()}/pricing`,
+      ...(solarZap
+        ? { configuration, return_url: `${resolveAppUrl()}/billing` }
+        : { return_url: payload.return_url || `${resolveAppUrl()}/pricing` }),
     });
 
     return json(corsHeaders, 200, {

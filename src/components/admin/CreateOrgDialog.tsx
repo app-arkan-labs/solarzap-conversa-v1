@@ -126,7 +126,7 @@ export default function CreateOrgDialog({ initialEmail, onCreated }: CreateOrgDi
       password: password.trim() || undefined,
       org_name: orgName.trim() || undefined,
       plan,
-      start_trial: plan !== 'unlimited' && startTrial,
+      start_trial: !['unlimited', 'solarzap'].includes(plan) && startTrial,
     });
   };
 
@@ -212,7 +212,7 @@ export default function CreateOrgDialog({ initialEmail, onCreated }: CreateOrgDi
             </Select>
           </div>
 
-          <div className="flex items-center gap-2">
+          {plan !== 'solarzap' && <div className="flex items-center gap-2">
             <Checkbox
               id="admin-create-start-trial"
               checked={plan !== 'unlimited' && startTrial}
@@ -222,7 +222,7 @@ export default function CreateOrgDialog({ initialEmail, onCreated }: CreateOrgDi
             <Label htmlFor="admin-create-start-trial" className="font-normal">
               Iniciar trial de 7 dias automaticamente
             </Label>
-          </div>
+          </div>}
 
           {checkState.kind === 'exists_with_org' && (
             <Alert variant="destructive">

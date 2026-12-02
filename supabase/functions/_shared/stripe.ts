@@ -1,6 +1,15 @@
 import Stripe from 'npm:stripe';
 
 let cachedStripe: Stripe | null = null;
+let solarZapStripe: Stripe | null = null;
+
+export function getSolarZapStripeClient(): Stripe {
+  if (solarZapStripe) return solarZapStripe;
+  const secret = Deno.env.get('SOLARZAP_STRIPE_SECRET_KEY');
+  if (!secret) throw new Error('solarzap_stripe_not_configured');
+  solarZapStripe = new Stripe(secret, { apiVersion: '2024-06-20' });
+  return solarZapStripe;
+}
 
 export function getStripeClient(): Stripe {
   if (cachedStripe) return cachedStripe;
