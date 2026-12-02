@@ -115,13 +115,18 @@ describe('commercial flow decisions with fixed effects', () => {
     model.answer = { intent: 'soon' };
     const manual = await fixture({ mode: 'presales', stage: 'timing' })();
     expect(manual.preview?.state.stage).toBe('visit_interest');
-    model.answer = { intent: 'slot', slot: 1 };
-    const authority = await fixture({ mode: 'presales', stage: 'slot', selected: slot, automaticVisit: true })();
+    model.answer = { intent: 'slot', slot: 1, slotEvidence: 'A primeira opção' };
+    const authority = await fixture({ mode: 'presales', stage: 'slot', text: 'A primeira opção', selected: slot, automaticVisit: true })();
     expect(authority.preview?.state.stage).toBe('authority');
     expect(authority.preview?.effect).toBeUndefined();
     model.answer = { intent: 'all_available' };
     const confirmed = await fixture({ mode: 'presales', stage: 'authority', selected: slot, automaticVisit: true })();
     expect(confirmed.preview?.effect).toMatchObject({ appointmentType: 'visita', taskDue: '2026-12-03T11:00:00.000Z' });
+    model.answer = { intent: 'all_available', address: 'Rua da Praça 115' };
+    const changedAddress = await fixture({ mode: 'presales', stage: 'authority', text: 'Todos podem, mas o endereço é Rua da Praça 115', selected: slot, automaticVisit: true })();
+    expect(changedAddress.preview?.state.stage).toBe('timing');
+    expect(changedAddress.preview?.state.selected).toBeUndefined();
+    expect(changedAddress.preview?.effect).toBeUndefined();
   });
 
   it('waits after the last qualification follow-up instead of creating a task', async () => {

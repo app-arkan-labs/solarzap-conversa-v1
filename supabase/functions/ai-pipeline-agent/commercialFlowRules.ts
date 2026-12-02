@@ -4,7 +4,7 @@ import { usableLeadName } from './leaoSolarConversation.ts';
 export type CommercialFacts = { name: string | null; bill: number | null; address: string | null; city: string | null; uf: string | null };
 export type CommercialInterpretation = {
   intent: string; name?: unknown; bill?: unknown; billEvidence?: unknown;
-  address?: unknown; city?: unknown; uf?: unknown; slot?: unknown;
+  address?: unknown; city?: unknown; uf?: unknown; slot?: unknown; slotEvidence?: unknown;
 };
 
 const normalize = (value: string) => value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -73,6 +73,28 @@ export function appointmentOptions(slots: string[], timeZone: string): string[] 
     ?? slots.find(time => sameDay(time) && separated(time))
     ?? slots.find(separated);
   return second ? [first, second] : [first];
+}
+
+export function confirmedSlot<T extends { time: string; label: string }>(
+  slots: T[], answer: CommercialInterpretation, message: string, timeZone: string,
+): T | undefined {
+  if (answer.intent === 'yes' && slots.length === 1) return slots[0];
+  if (answer.intent !== 'slot' || !Number.isInteger(answer.slot)) return;
+  const evidence = witnessed(answer.slotEvidence, message, 120);
+  const proposed = slots[Number(answer.slot) - 1];
+  if (!evidence || !proposed) return;
+  const words = normalize(evidence);
+  if (/\bprimeir[oa]\b/.test(words)) return proposed === slots[0] ? proposed : undefined;
+  if (/\bsegund[oa]\b/.test(words) && !words.includes('feira') && !/\d/.test(words)) return proposed === slots[1] ? proposed : undefined;
+  const time = evidence.match(/\b([01]?\d|2[0-3])\s*(?:h(?:oras?)?\s*([0-5]\d)?|:\s*([0-5]\d))\b/i);
+  const matches = slots.filter(slot => {
+    const parts = getZonedDateParts(new Date(slot.time), timeZone);
+    if (time) return parts.hour === Number(time[1]) && parts.minute === Number(time[2] ?? time[3] ?? 0);
+    if (/\bmanha\b/.test(words)) return parts.hour < 12;
+    if (/\btarde\b/.test(words)) return parts.hour >= 12;
+    return false;
+  });
+  return matches.length === 1 && matches[0] === proposed ? proposed : undefined;
 }
 
 export function localDay(date: Date, timeZone: string) {

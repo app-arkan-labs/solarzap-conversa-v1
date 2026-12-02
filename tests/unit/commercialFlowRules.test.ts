@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { commercialConfig, validateCommercialConfig } from '../../supabase/functions/_shared/commercialFlowConfig';
-import { appointmentOptions, confirmationDueAt, distanceBetween, mergeFacts, missingFields } from '../../supabase/functions/ai-pipeline-agent/commercialFlowRules';
+import { appointmentOptions, confirmationDueAt, confirmedSlot, distanceBetween, mergeFacts, missingFields } from '../../supabase/functions/ai-pipeline-agent/commercialFlowRules';
 
 const blank = { name: null, bill: null, address: null, city: null, uf: null };
 
@@ -27,6 +27,10 @@ describe('commercial flow rules', () => {
     const options = ['2026-12-03T12:00:00.000Z', '2026-12-03T12:30:00.000Z', '2026-12-03T20:00:00.000Z'];
     expect(appointmentOptions(options, zone)).toEqual([options[0], options[2]]);
     expect(appointmentOptions(options.slice(0, 2), zone)).toEqual([options[0]]);
+    const slots = [options[0], options[2]].map(time => ({ time, label: time }));
+    expect(confirmedSlot(slots, { intent: 'slot', slot: 1, slotEvidence: '17h' }, 'Pode ser às 17h', zone)).toBeUndefined();
+    expect(confirmedSlot(slots, { intent: 'slot', slot: 2, slotEvidence: '17h' }, 'Pode ser às 17h', zone)).toBe(slots[1]);
+    expect(confirmedSlot(slots, { intent: 'yes' }, 'Sim', zone)).toBeUndefined();
   });
 
   it('schedules confirmation on the visit morning and before early appointments', () => {

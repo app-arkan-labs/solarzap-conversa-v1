@@ -3392,7 +3392,7 @@ Deno.serve(async (req) => {
             if (!flow || (triggerType !== 'incoming_message' && triggerType !== 'commercial_flow')) {
                 return respondNoSend({ skipped: 'commercial_exclusive' }, 'commercial_exclusive');
             }
-            const contactWindow = { ...normalizeFollowUpWindowConfig(settings.follow_up_window_config), preferred_time: null };
+            const contactWindow = normalizeFollowUpWindowConfig(settings.follow_up_window_config);
             const dryRun = payload?.dryRun === true || payload?.dry_run === true
                 || payload?.forceSimulatedTransport === true || String(payload?.source || '').toLowerCase() === 'smoke';
             const result = await runCommercialFlow({
@@ -3413,9 +3413,15 @@ Deno.serve(async (req) => {
                     });
                     return completion.choices[0]?.message.content || '{}';
                 },
-                contactAt: from => {
+                contactAt: (from, followup) => {
                     const baseDate = new Date(Math.floor(from.getTime() / 60_000) * 60_000);
-                    return resolveFollowUpScheduledAt({ baseDate, timeZone: settings.timezone || 'America/Sao_Paulo', windowConfig: contactWindow }).scheduledAt;
+                    const timeZone = settings.timezone || 'America/Sao_Paulo';
+                    const allowed = resolveFollowUpScheduledAt({ baseDate, timeZone,
+                        windowConfig: { ...contactWindow, preferred_time: null } }).scheduledAt;
+                    if (!followup || !contactWindow.preferred_time) return allowed;
+                    const local = getZonedDateParts(allowed, timeZone);
+                    if (local.hour * 60 + local.minute >= parseHHMMToMinutes(contactWindow.preferred_time)) return allowed;
+                    return resolveFollowUpScheduledAt({ baseDate: allowed, timeZone, windowConfig: contactWindow }).scheduledAt;
                 },
             }, flow);
             const envelope = buildAgentResultEnvelope({
