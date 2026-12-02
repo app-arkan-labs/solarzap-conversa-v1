@@ -25,7 +25,7 @@ BEGIN
     SELECT jobid
     FROM cron.job
     WHERE jobname = 'process-agent-jobs-worker'
-      OR command ILIKE '%/functions/v1/process-agent-jobs%'
+      OR command ILIKE '%process-agent-jobs%'
   LOOP
     PERFORM cron.unschedule(v_job.jobid);
   END LOOP;
@@ -68,9 +68,8 @@ SELECT
   j.jobid,
   j.jobname,
   j.schedule,
-  j.active,
-  j.command
+  j.active
 FROM cron.job j
 WHERE j.jobname = 'process-agent-jobs-worker'
-   OR j.command ILIKE '%/functions/v1/process-agent-jobs%'
+   OR j.command ILIKE '%process-agent-jobs%'
 ORDER BY j.jobid;

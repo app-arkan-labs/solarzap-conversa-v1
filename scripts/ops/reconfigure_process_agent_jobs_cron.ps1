@@ -36,9 +36,7 @@ SELECT set_config('app.process_agent_jobs_cron_service_role_jwt', '$(ConvertTo-S
 $query = "$setConfigSql`n$sqlBody"
 
 if ($DryRun) {
-  Write-Host '[DRY-RUN] Query preview (first 1200 chars):'
-  $preview = if ($query.Length -gt 1200) { $query.Substring(0, 1200) + '...' } else { $query }
-  Write-Host $preview
+  Write-Host "[DRY-RUN] Target: $ProjectRef. Schedule: process-agent-jobs-worker, every minute."
   exit 0
 }
 
