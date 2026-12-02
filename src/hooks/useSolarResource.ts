@@ -94,6 +94,13 @@ const toFiniteOrUndefined = (value: unknown): number | undefined => {
 };
 
 const normalizeCep = (value: string) => value.replace(/\D/g, '').slice(0, 8);
+export const hasSolarResourceAddress = ({ cep, cidade, estado }: LocationParams): boolean =>
+  normalizeCep(cep || '').length === 8 || Boolean(cidade?.trim() && estado?.trim());
+
+export const hasSolarResourceCoordinates = ({ latitude, longitude }: LocationParams): boolean =>
+  typeof latitude === 'number' && Math.abs(latitude) <= 90
+  && typeof longitude === 'number' && Math.abs(longitude) <= 180;
+
 const NETWORK_OR_CORS_DEBUG_MESSAGE = 'network_or_cors_invoke_error';
 
 const isNetworkOrCorsInvokeError = (rawError: unknown): boolean => {
@@ -461,8 +468,8 @@ export function useSolarResource(): UseSolarResourceReturn {
 
       if (code === 'geocode_failed') {
         toast({
-          title: 'Falha na geocodificação',
-          description: `Não foi possível converter a localização em coordenadas válidas.${requestSuffix}`,
+          title: 'Localização não encontrada',
+          description: `Confira o CEP ou preencha a cidade e o estado do imóvel.${requestSuffix}`,
           variant: 'destructive',
         });
         return;
@@ -513,19 +520,19 @@ export function useSolarResource(): UseSolarResourceReturn {
 
   const resolve = useCallback(
     async (params: LocationParams): Promise<SolarResourceResponse | null> => {
-      const seq = ++requestSeqRef.current;
       const uf = String(params.estado || '').toUpperCase();
       const cidade = String(params.cidade || '').trim();
       const endereco = String(params.endereco || '').trim();
       const cep = normalizeCep(String(params.cep || ''));
-      const hasTextualLocation = Boolean(cidade || endereco || cep);
-      const overrideLat = toFiniteOrUndefined(params.latitude);
-      const overrideLon = toFiniteOrUndefined(params.longitude);
-      const hasOverrideCoords = overrideLat !== undefined && overrideLon !== undefined;
+      const coordinates = {
+        latitude: toFiniteOrUndefined(params.latitude),
+        longitude: toFiniteOrUndefined(params.longitude),
+      };
+      const hasCoordinates = hasSolarResourceCoordinates(coordinates);
+      if (!hasCoordinates && !hasSolarResourceAddress(params)) return null;
 
-      // When textual location is available, force fresh geocoding (don't reuse stale coords)
-      const latitude = hasOverrideCoords ? overrideLat : (!hasTextualLocation ? overrideLat : undefined);
-      const longitude = hasOverrideCoords ? overrideLon : (!hasTextualLocation ? overrideLon : undefined);
+      const seq = ++requestSeqRef.current;
+      const { latitude, longitude } = hasCoordinates ? coordinates : {};
 
       const requestKey = buildLocationRequestKey({
         uf,

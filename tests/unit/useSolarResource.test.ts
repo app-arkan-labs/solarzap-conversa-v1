@@ -81,6 +81,19 @@ describe('useSolarResource', () => {
     expect(result.current.errorCode).toBeNull();
   });
 
+  it('does not send requests with an incomplete location', async () => {
+    const { result } = renderHook(() => useSolarResource());
+    await act(async () => {
+      expect(await result.current.resolve({})).toBeNull();
+      expect(await result.current.resolve({ endereco: 'Rua das Palmeiras', cep: '1234' })).toBeNull();
+      expect(await result.current.resolve({ estado: 'SP' })).toBeNull();
+      expect(await result.current.resolve({ cidade: 'São Paulo' })).toBeNull();
+    });
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(mockToast).not.toHaveBeenCalled();
+    expect(result.current.status).toBe('idle');
+  });
+
   it('resolves successfully and sets data + status', async () => {
     mockInvoke.mockResolvedValueOnce(buildSuccessResponse({ locationPrecision: 'postal_code' }));
 

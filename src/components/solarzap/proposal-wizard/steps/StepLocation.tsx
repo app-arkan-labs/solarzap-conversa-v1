@@ -11,6 +11,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import type { UseProposalFormReturn } from '@/hooks/useProposalForm';
+import { hasSolarResourceAddress, hasSolarResourceCoordinates } from '@/hooks/useSolarResource';
 
 interface StepLocationProps {
   form: UseProposalFormReturn;
@@ -19,8 +20,9 @@ interface StepLocationProps {
 export function StepLocation({ form }: StepLocationProps) {
   const isUsina = form.formData.tipo_cliente === 'usina';
   const cepAutofillRef = useRef<string>('');
-  const hasCoordinates = Number.isFinite(form.formData.latitude)
-    && Number.isFinite(form.formData.longitude);
+  const hasCoordinates = hasSolarResourceCoordinates(form.formData);
+  const hasAddress = hasSolarResourceAddress(form.formData);
+  const canCalculate = hasAddress || hasCoordinates;
   const cepValue = form.formData.cep;
   const autofillAddressByCep = form.autofillAddressByCep;
   const resolvePreciseLocation = form.resolvePreciseLocation;
@@ -165,18 +167,26 @@ export function StepLocation({ form }: StepLocationProps) {
         />
       </div>
 
-      <div className="flex flex-wrap gap-2">
+      <div className="space-y-2">
         <Button
           type="button"
           className="gap-2"
-          disabled={form.locationLoading}
+          disabled={form.locationLoading || !canCalculate}
           onClick={() => {
-            void form.resolvePreciseLocation();
+            void resolvePreciseLocation(hasAddress ? undefined : {
+              latitude: form.formData.latitude,
+              longitude: form.formData.longitude,
+            });
           }}
         >
           {form.locationLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <LocateFixed className="h-4 w-4" />}
           Calcular irradiância anual
         </Button>
+        {!canCalculate && (
+          <p className="text-sm text-muted-foreground">
+            Informe o CEP do imóvel ou preencha a cidade e o estado para calcular a irradiância.
+          </p>
+        )}
       </div>
 
       <div className="rounded-lg border bg-muted/30 p-3 text-sm">
