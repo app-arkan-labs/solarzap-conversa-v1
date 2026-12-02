@@ -205,7 +205,7 @@ test('IA por instância: salva nome e prompt personalizados sem sobrescrever glo
   await page.getByTestId(`ai-instance-personalize-${state.instanceName}`).click();
   const promptInput = page.getByTestId('ai-instance-prompt-editor-textarea');
   await promptInput.fill(assistantPrompt);
-  await page.getByTestId('ai-instance-prompt-editor-save').click();
+  await page.getByRole('dialog', { name: /Personalizar Assistente da Instância/i }).getByTestId('save-control').click();
 
   await expect
     .poll(
