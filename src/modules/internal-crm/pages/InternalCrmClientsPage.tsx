@@ -1,3 +1,5 @@
+import { SaveControl } from "@/components/ui/floating-save";
+import { FloatingSave } from "@/components/ui/floating-save";
 import { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -637,10 +639,7 @@ export default function InternalCrmClientsPage() {
               </Button>
             )}
             {selectedClient && hasChanges && (
-              <Button onClick={() => void handleSave()} disabled={isSaving} size="sm" className="h-9 gap-2 shadow-sm">
-                {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                Salvar
-              </Button>
+              <FloatingSave dirty={hasChanges} saving={isSaving} onSave={handleSave} />
             )}
             {selectedClient && (
               <Button
@@ -903,10 +902,7 @@ export default function InternalCrmClientsPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setNewDialogOpen(false)}>Cancelar</Button>
-            <Button onClick={() => void handleCreateClient()} disabled={clients.upsertClientMutation.isPending}>
-              <Save className="mr-2 h-4 w-4" />
-              Salvar
-            </Button>
+            <SaveControl saving={clients.upsertClientMutation.isPending} onSave={handleCreateClient} />
           </DialogFooter>
         </DialogContent>
       </Dialog>

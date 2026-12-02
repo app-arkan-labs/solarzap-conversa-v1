@@ -1,3 +1,6 @@
+import { FloatingSave } from "@/components/ui/floating-save";
+import { useExplicitSave } from "@/hooks/useExplicitSave";
+import { useAuth } from "@/contexts/AuthContext";
 import { useState, useEffect } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -119,30 +122,25 @@ function AutomationCard({ title, description, icon, enabled, onToggle }: Automat
 export function NotificationSettingsCard() {
     const { toast } = useToast();
     const {
-        settings: notificationSettings,
+        settings: savedSettings,
         loading: notificationSettingsLoading,
-        saving: notificationSettingsSaving,
         updateSettings: updateNotificationSettings,
     } = useNotificationSettings();
+    const { orgId } = useAuth();
+    const { value: notificationSettings, dirty, edit, save, saving } = useExplicitSave(savedSettings, updateNotificationSettings, orgId);
     const { instances } = useUserWhatsAppInstances();
     const [emailRecipientsInput, setEmailRecipientsInput] = useState('');
     const [timezoneOpen, setTimezoneOpen] = useState(false);
 
     useEffect(() => {
-        if (!notificationSettings) return;
-        setEmailRecipientsInput((notificationSettings.email_recipients || []).join(', '));
-    }, [notificationSettings]);
+        setEmailRecipientsInput((savedSettings?.email_recipients || []).join(', '));
+    }, [savedSettings?.org_id, savedSettings?.email_recipients?.join(', ')]);
 
-    const saveNotificationPatch = async (patch: Record<string, unknown>) => {
+    const saveChanges = async () => {
         try {
-            await updateNotificationSettings(patch);
-        } catch (error) {
-            console.error('Failed to update notification settings:', error);
-            toast({
-                title: "Erro ao salvar notificações",
-                description: "Não foi possível salvar a configuração.",
-                variant: "destructive",
-            });
+            if (await save()) toast({ title: "Configurações salvas" });
+        } catch {
+            toast({ title: "Erro ao salvar notificações", variant: "destructive" });
         }
     };
 
@@ -170,7 +168,7 @@ export function NotificationSettingsCard() {
                     description="Liga/desliga o envio de notificações em todos os canais"
                     icon={<Bell className="w-5 h-5 text-emerald-600" />}
                     enabled={!!notificationSettings?.enabled_notifications}
-                    onToggle={(enabled) => saveNotificationPatch({ enabled_notifications: enabled })}
+                    onToggle={(enabled) => edit({ enabled_notifications: enabled })}
                 />
 
                 <AutomationCard
@@ -178,7 +176,7 @@ export function NotificationSettingsCard() {
                     description="Enviar notificações operacionais no WhatsApp"
                     icon={<MessageCircle className="w-5 h-5 text-green-600" />}
                     enabled={!!notificationSettings?.enabled_whatsapp}
-                    onToggle={(enabled) => saveNotificationPatch({ enabled_whatsapp: enabled })}
+                    onToggle={(enabled) => edit({ enabled_whatsapp: enabled })}
                 />
 
                 {notificationSettings?.enabled_whatsapp && (
@@ -186,7 +184,7 @@ export function NotificationSettingsCard() {
                         <Label>Instância WhatsApp</Label>
                         <Select
                             value={notificationSettings.whatsapp_instance_name || '__none'}
-                            onValueChange={(value) => saveNotificationPatch({
+                            onValueChange={(value) => edit({
                                 whatsapp_instance_name: value === '__none' ? null : value,
                             })}
                         >
@@ -210,7 +208,7 @@ export function NotificationSettingsCard() {
                     description="Enviar notificações por e-mail (Resend)"
                     icon={<Mail className="w-5 h-5 text-blue-600" />}
                     enabled={!!notificationSettings?.enabled_email}
-                    onToggle={(enabled) => saveNotificationPatch({ enabled_email: enabled })}
+                    onToggle={(enabled) => edit({ enabled_email: enabled })}
                 />
 
                 {notificationSettings?.enabled_email && (
@@ -219,17 +217,11 @@ export function NotificationSettingsCard() {
                         <Input
                             value={emailRecipientsInput}
                             placeholder="gestor@empresa.com, vendas@empresa.com"
-                            onChange={(e) => setEmailRecipientsInput(e.target.value)}
-                            onBlur={() => {
-                                const recipients = Array.from(
-                                    new Set(
-                                        emailRecipientsInput
-                                            .split(/[,\n;]+/)
-                                            .map((item) => item.trim().toLowerCase())
-                                            .filter(Boolean)
-                                    )
-                                );
-                                saveNotificationPatch({ email_recipients: recipients });
+                            onChange={(event) => {
+                                const value = event.target.value;
+                                setEmailRecipientsInput(value);
+                                edit({ email_recipients: [...new Set(value.split(/[,\n;]+/)
+                                    .map(item => item.trim().toLowerCase()).filter(Boolean))] });
                             }}
                         />
                     </div>
@@ -240,7 +232,7 @@ export function NotificationSettingsCard() {
                     description="Permite envio de lembretes automáticos"
                     icon={<AlarmClock className="w-5 h-5 text-amber-600" />}
                     enabled={!!notificationSettings?.enabled_reminders}
-                    onToggle={(enabled) => saveNotificationPatch({ enabled_reminders: enabled })}
+                    onToggle={(enabled) => edit({ enabled_reminders: enabled })}
                 />
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl border bg-background/50">
@@ -249,13 +241,13 @@ export function NotificationSettingsCard() {
                             <Label>Resumo da IA diário</Label>
                             <Switch
                                 checked={!!notificationSettings?.daily_digest_enabled}
-                                onCheckedChange={(checked) => saveNotificationPatch({ daily_digest_enabled: checked })}
+                                onCheckedChange={(checked) => edit({ daily_digest_enabled: checked })}
                             />
                         </div>
                         <Input
                             type="time"
                             value={(notificationSettings?.daily_digest_time || '19:00:00').slice(0, 5)}
-                            onChange={(e) => saveNotificationPatch({ daily_digest_time: `${e.target.value}:00` })}
+                            onChange={(e) => edit({ daily_digest_time: `${e.target.value}:00` })}
                         />
                     </div>
 
@@ -264,13 +256,13 @@ export function NotificationSettingsCard() {
                             <Label>Resumo da IA semanal (sexta)</Label>
                             <Switch
                                 checked={!!notificationSettings?.weekly_digest_enabled}
-                                onCheckedChange={(checked) => saveNotificationPatch({ weekly_digest_enabled: checked })}
+                                onCheckedChange={(checked) => edit({ weekly_digest_enabled: checked })}
                             />
                         </div>
                         <Input
                             type="time"
                             value={(notificationSettings?.weekly_digest_time || '18:00:00').slice(0, 5)}
-                            onChange={(e) => saveNotificationPatch({ weekly_digest_time: `${e.target.value}:00` })}
+                            onChange={(e) => edit({ weekly_digest_time: `${e.target.value}:00` })}
                         />
                     </div>
                 </div>
@@ -301,7 +293,7 @@ export function NotificationSettingsCard() {
                                                 key={timezone}
                                                 value={timezone}
                                                 onSelect={() => {
-                                                    saveNotificationPatch({ timezone });
+                                                    edit({ timezone });
                                                     setTimezoneOpen(false);
                                                 }}
                                             >
@@ -323,12 +315,13 @@ export function NotificationSettingsCard() {
                     </Popover>
                 </div>
 
-                {(notificationSettingsLoading || notificationSettingsSaving) && (
+                {(notificationSettingsLoading) && (
                     <p className="text-xs text-muted-foreground">
                         Sincronizando configurações de notificação...
                     </p>
                 )}
             </CardContent>
+            <FloatingSave dirty={dirty} saving={saving} disabled={notificationSettingsLoading} onSave={saveChanges} />
         </Card>
     );
 }

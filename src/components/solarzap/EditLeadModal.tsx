@@ -1,3 +1,4 @@
+import { SaveControl } from "@/components/ui/floating-save";
 import React, { useState, useEffect } from 'react';
 import { formatPhoneForDisplay, normalizePhoneForStorage } from '@/lib/phoneUtils';
 import { useToast } from '@/hooks/use-toast';
@@ -127,8 +128,7 @@ export function EditLeadModal({ contact, isOpen, onClose, onSave }: EditLeadModa
     return digits.length >= 10 && digits.length <= 13;
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async () => {
     if (!contact) return;
     if (!isPhoneValid(formData.telefone)) return;
 
@@ -162,7 +162,7 @@ export function EditLeadModal({ contact, isOpen, onClose, onSave }: EditLeadModa
           </DialogTitle>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-6">
+        <form onSubmit={(event) => event.preventDefault()} className="space-y-6">
           {/* Dados Pessoais */}
           <div className="space-y-4">
             <h3 className="text-sm font-semibold text-primary uppercase tracking-wide flex items-center gap-2">
@@ -413,19 +413,7 @@ export function EditLeadModal({ contact, isOpen, onClose, onSave }: EditLeadModa
             <Button type="button" variant="outline" onClick={onClose} disabled={isLoading}>
               Cancelar
             </Button>
-            <Button type="submit" disabled={isLoading} className="gap-2">
-              {isLoading ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Salvando...
-                </>
-              ) : (
-                <>
-                  <Save className="w-4 h-4" />
-                  Salvar
-                </>
-              )}
-            </Button>
+            {isDirty && <SaveControl saving={isLoading} onSave={handleSubmit} />}
           </DialogFooter>
         </form>
       </DialogContent>

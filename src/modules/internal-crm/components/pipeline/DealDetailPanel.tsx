@@ -1,3 +1,4 @@
+import { SaveControl } from "@/components/ui/floating-save";
 import { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
@@ -359,11 +360,9 @@ export function DealDetailPanel(props: DealDetailPanelProps) {
                     ? 'Salve as alterações antes de abrir checkout ou avançar para a próxima ação.'
                     : 'Se precisar de produto, trial, upsell ou automação, use "Avancado".'}
                 </p>
-                <Button
-                  type="button"
-                  className="gap-2 self-start sm:self-auto"
-                  onClick={() =>
-                    void props.onSaveQuickEdit({
+                {hasQuickChanges && <SaveControl
+                  onSave={() =>
+                    props.onSaveQuickEdit({
                       dealId: deal.id,
                       title,
                       stageCode,
@@ -373,11 +372,9 @@ export function DealDetailPanel(props: DealDetailPanelProps) {
                       billingType,
                     })
                   }
-                  disabled={props.isSaving || !title.trim() || !hasQuickChanges}
-                >
-                  <Save className="h-4 w-4" />
-                  Salvar alterações
-                </Button>
+                  disabled={!title.trim()}
+                  saving={props.isSaving}
+                />}
               </div>
             </section>
 

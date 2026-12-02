@@ -1,3 +1,5 @@
+import { FloatingSave, SaveControl } from "@/components/ui/floating-save";
+import { useExplicitSave } from "@/hooks/useExplicitSave";
 import React, { useState } from 'react';
 import { useAISettings } from '../../hooks/useAISettings';
 import { useUserWhatsAppInstances } from '../../hooks/useUserWhatsAppInstances';
@@ -407,7 +409,7 @@ const hasAutoScheduleDraftChanges = (draft: AutoScheduleSettingsDraft, settings:
 };
 
 export function AIAgentsView() {
-    const { settings, stageConfigs, updateGlobalSettings, updateStageConfig, loading, restoreDefaultPrompt } = useAISettings();
+    const { settings: savedSettings, stageConfigs, updateGlobalSettings, updateStageConfig, loading } = useAISettings();
     const {
         instances: whatsappInstances,
         actionLoading: instanceActionLoading,
@@ -419,6 +421,29 @@ export function AIAgentsView() {
     const { openPackPurchase } = useBillingBlocker();
     const { role, orgId } = useAuth();
     const canEdit = role === 'owner' || role === 'admin';
+    const globalDraft = useExplicitSave(savedSettings, updateGlobalSettings, orgId);
+    const settings = globalDraft.value;
+    const stageDraft = useExplicitSave<Record<string, boolean>>(
+        Object.fromEntries(stageConfigs.map(config => [config.status_pipeline, !!config.is_active])),
+        async patch => {
+            for (const [stage, enabled] of Object.entries(patch)) {
+                const success = stage === 'follow_up' || stage === 'agente_disparos'
+                    ? await handleSpecialAgentToggle(stage, enabled)
+                    : await updateStageConfig(stage, { is_active: enabled });
+                if (success === false) return false;
+            }
+            return true;
+        }, orgId,
+    );
+    const instanceDraft = useExplicitSave<Record<string, boolean>>(
+        Object.fromEntries(whatsappInstances.map(instance => [instance.instance_name, !!instance.ai_enabled])),
+        async patch => {
+            for (const [instance, enabled] of Object.entries(patch)) {
+                if (await setInstanceAiEnabled(instance, enabled) === false) return false;
+            }
+            return true;
+        }, orgId,
+    );
     const [editingStage, setEditingStage] = useState<string | null>(null);
     const [editingAgent, setEditingAgent] = useState<PipelineAgentDef | null>(null);
 
@@ -555,7 +580,7 @@ export function AIAgentsView() {
     };
 
     const handleGlobalAssistantFallbackSave = async () => {
-        await updateGlobalSettings({ assistant_identity_name: globalAssistantFallbackNameDraft });
+        if (!await updateGlobalSettings({ assistant_identity_name: globalAssistantFallbackNameDraft })) return;
         setGlobalAssistantFallbackDirty(false);
     };
 
@@ -693,7 +718,7 @@ export function AIAgentsView() {
             toast.error('Revise os horários: o fim deve ser maior que o início e cada tipo precisa de ao menos 1 dia.');
             return;
         }
-        await updateGlobalSettings({ appointment_window_config: normalizeWindowConfig(windowConfigDraft) });
+        if (!await updateGlobalSettings({ appointment_window_config: normalizeWindowConfig(windowConfigDraft) })) return;
         setWindowConfigDirty(false);
     };
 
@@ -748,7 +773,7 @@ export function AIAgentsView() {
         }
 
         const normalized = followUpDraftToConfig(followUpCadenceDraft);
-        await updateGlobalSettings({ follow_up_sequence_config: normalized });
+        if (!await updateGlobalSettings({ follow_up_sequence_config: normalized })) return;
         setFollowUpCadenceDirty(false);
     };
 
@@ -791,7 +816,7 @@ export function AIAgentsView() {
             toast.error(error);
             return;
         }
-        await updateGlobalSettings({ follow_up_window_config: normalized });
+        if (!await updateGlobalSettings({ follow_up_window_config: normalized })) return;
         setFollowUpWindowDirty(false);
     };
 
@@ -913,9 +938,9 @@ export function AIAgentsView() {
     };
 
     const handleSpecialAgentToggle = async (stageKey: 'follow_up' | 'agente_disparos', checked: boolean) => {
-        await updateStageConfig(stageKey, { is_active: checked });
+        if (!await updateStageConfig(stageKey, { is_active: checked })) return false;
 
-        if (stageKey !== 'follow_up' || checked || !orgId) return;
+        if (stageKey !== 'follow_up' || checked || !orgId) return true;
 
         const nowIso = new Date().toISOString();
         const { error: cancelJobsErr } = await supabase
@@ -1019,7 +1044,7 @@ export function AIAgentsView() {
                             <Switch
                                 data-testid="ai-master-switch"
                                 checked={settings?.is_active || false}
-                                onCheckedChange={(checked) => updateGlobalSettings({ is_active: checked })}
+                                onCheckedChange={(checked) => globalDraft.edit({ is_active: checked })}
                                 className="data-[state=checked]:bg-primary"
                                 disabled={!canEdit}
                             />
@@ -1034,7 +1059,7 @@ export function AIAgentsView() {
                         <Switch
                             data-testid="ai-master-switch"
                             checked={settings?.is_active || false}
-                            onCheckedChange={(checked) => updateGlobalSettings({ is_active: checked })}
+                            onCheckedChange={(checked) => globalDraft.edit({ is_active: checked })}
                             className="data-[state=checked]:bg-primary"
                             disabled={!canEdit}
                         />
@@ -1107,8 +1132,8 @@ export function AIAgentsView() {
                                                     </div>
                                                     <div className="flex flex-wrap items-center gap-2 sm:flex-shrink-0">
                                                         <Switch
-                                                            checked={!!inst.ai_enabled}
-                                                            onCheckedChange={(checked) => setInstanceAiEnabled(inst.instance_name, checked)}
+                                                            checked={instanceDraft.value?.[inst.instance_name] ?? !!inst.ai_enabled}
+                                                            onCheckedChange={(checked) => instanceDraft.edit({ [inst.instance_name]: checked })}
                                                             disabled={!settings?.is_active || !isOnline}
                                                             className="data-[state=checked]:bg-primary"
                                                         />
@@ -1169,16 +1194,7 @@ export function AIAgentsView() {
                                                                 Reverter
                                                             </Button>
                                                         )}
-                                                        <Button
-                                                            type="button"
-                                                            size="sm"
-                                                            className="h-8 text-xs"
-                                                            data-testid={`ai-instance-assistant-name-save-${inst.instance_name}`}
-                                                            onClick={() => handleInstanceAssistantNameSave(inst.id)}
-                                                            disabled={!canEdit || !nameDirty || instanceActionLoading === inst.id}
-                                                        >
-                                                            Salvar Nome
-                                                        </Button>
+                                                        <FloatingSave dirty={canEdit && nameDirty} saving={instanceActionLoading === inst.id} onSave={() => handleInstanceAssistantNameSave(inst.id)} />
                                                     </div>
                                                 </div>
                                             </div>
@@ -1214,15 +1230,7 @@ export function AIAgentsView() {
                                                 Cancelar
                                             </Button>
                                         )}
-                                        <Button
-                                            size="sm"
-                                            onClick={handleGlobalAssistantFallbackSave}
-                                            disabled={!globalAssistantFallbackDirty}
-                                            className="h-8 text-xs"
-                                            data-testid="ai-global-assistant-fallback-save"
-                                        >
-                                            Salvar Fallback
-                                        </Button>
+                                        <FloatingSave dirty={globalAssistantFallbackDirty} onSave={handleGlobalAssistantFallbackSave} />
                                     </div>
                                 )}
                             </div>
@@ -1387,14 +1395,7 @@ export function AIAgentsView() {
                                             Cancelar
                                         </Button>
                                     )}
-                                    <Button
-                                        onClick={handleAutoScheduleSave}
-                                        disabled={!autoScheduleHasChanges}
-                                        data-testid="auto-schedule-controls-save"
-                                    >
-                                        <Save className="mr-2 h-4 w-4" />
-                                        Salvar Política
-                                    </Button>
+                                    <FloatingSave dirty={autoScheduleHasChanges} onSave={handleAutoScheduleSave} />
                                 </div>
                             )}
                         </CardContent>
@@ -1472,14 +1473,7 @@ export function AIAgentsView() {
                                             Cancelar
                                         </Button>
                                     )}
-                                    <Button
-                                        onClick={handleWindowConfigSave}
-                                        disabled={!windowConfigDirty || hasWindowConfigErrors}
-                                        data-testid="appointment-window-config-save"
-                                    >
-                                        <Save className="mr-2 h-4 w-4" />
-                                        Salvar Janela
-                                    </Button>
+                                    <FloatingSave dirty={windowConfigDirty} disabled={hasWindowConfigErrors} onSave={handleWindowConfigSave} />
                                 </div>
                             )}
                         </CardContent>
@@ -1516,7 +1510,7 @@ export function AIAgentsView() {
                                     <Switch
                                         data-testid="support-ai-toggle"
                                         checked={settings?.support_ai_enabled ?? true}
-                                        onCheckedChange={(checked) => updateGlobalSettings({ support_ai_enabled: checked })}
+                                        onCheckedChange={(checked) => globalDraft.edit({ support_ai_enabled: checked })}
                                         className="data-[state=checked]:bg-primary"
                                         disabled={!canEdit}
                                     />
@@ -1544,7 +1538,7 @@ export function AIAgentsView() {
                             {ACTIVE_PIPELINE_AGENTS.map((agent) => {
                                 const config = getStageConfigByKey(agent.stage);
                                 const stageInfo = PIPELINE_STAGES[agent.stage];
-                                const isEnabled = config?.is_active || false;
+                                const isEnabled = stageDraft.value?.[agent.stage] ?? !!config?.is_active;
                                 const effectivePrompt =
                                     config?.prompt_override ||
                                     config?.default_prompt ||
@@ -1599,7 +1593,7 @@ export function AIAgentsView() {
                                                     </Button>
                                                     <Switch
                                                         checked={isEnabled}
-                                                        onCheckedChange={(checked) => updateStageConfig(agent.stage, { is_active: checked })}
+                                                        onCheckedChange={(checked) => stageDraft.edit({ [agent.stage]: checked })}
                                                             className="data-[state=checked]:bg-primary"
                                                         disabled={!canEdit}
                                                     />
@@ -1623,7 +1617,7 @@ export function AIAgentsView() {
 
                         {SPECIAL_AGENTS.map((agent) => {
                             const config = getStageConfigByKey(agent.stage);
-                            const isEnabled = config?.is_active || false;
+                            const isEnabled = stageDraft.value?.[agent.stage] ?? !!config?.is_active;
 
                             return (
                                 <Card
@@ -1681,7 +1675,7 @@ export function AIAgentsView() {
                                                 <Switch
                                                     checked={isEnabled}
                                                     onCheckedChange={(checked) => {
-                                                        void handleSpecialAgentToggle(agent.stage, checked);
+                                                        stageDraft.edit({ [agent.stage]: checked });
                                                     }}
                                                     className="data-[state=checked]:bg-primary"
                                                     disabled={!canEdit}
@@ -1775,14 +1769,7 @@ export function AIAgentsView() {
                                                         >
                                                             Reverter Janela
                                                         </Button>
-                                                        <Button
-                                                            size="sm"
-                                                            className="h-8 text-xs"
-                                                            onClick={handleFollowUpWindowSave}
-                                                            disabled={!canEdit || !followUpWindowDirty || hasFollowUpWindowErrors}
-                                                        >
-                                                            Salvar Janela
-                                                        </Button>
+                                                        <FloatingSave dirty={canEdit && followUpWindowDirty} disabled={hasFollowUpWindowErrors} onSave={handleFollowUpWindowSave} />
                                                     </div>
                                                 </div>
 
@@ -1863,14 +1850,7 @@ export function AIAgentsView() {
                                                         >
                                                             Reverter
                                                         </Button>
-                                                        <Button
-                                                            size="sm"
-                                                            className="h-8 text-xs"
-                                                            onClick={handleFollowUpCadenceSave}
-                                                            disabled={!canEdit || !followUpCadenceDirty || hasFollowUpCadenceErrors}
-                                                        >
-                                                            Salvar Cadência
-                                                        </Button>
+                                                        <FloatingSave dirty={canEdit && followUpCadenceDirty} disabled={hasFollowUpCadenceErrors} onSave={handleFollowUpCadenceSave} />
                                                     </div>
                                                 </div>
                                             </div>
@@ -1922,14 +1902,7 @@ export function AIAgentsView() {
                         >
                             Cancelar
                         </Button>
-                        <Button
-                            onClick={handleSaveInstancePrompt}
-                            disabled={!canEdit || instancePromptDialog.saving}
-                            data-testid="ai-instance-prompt-editor-save"
-                        >
-                            <Save className="mr-2 h-4 w-4" />
-                            Salvar Personalização
-                        </Button>
+                        <SaveControl saving={instancePromptDialog.saving} onSave={handleSaveInstancePrompt} />
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
@@ -2003,9 +1976,7 @@ export function AIAgentsView() {
                         </Button>
                         <div className="flex gap-2">
                             <Button variant="outline" onClick={() => setIsEditorOpen(false)}>Cancelar</Button>
-                            <Button onClick={handleSavePrompt}>
-                                <Save className="w-4 h-4 mr-2" /> Salvar Alterações
-                            </Button>
+                            {tempPrompt !== getStagePromptByKey(editingStage || '') && <SaveControl onSave={handleSavePrompt} />}
                         </div>
                     </DialogFooter>
                 </DialogContent>
@@ -2022,18 +1993,16 @@ export function AIAgentsView() {
                     </DialogHeader>
                     <DialogFooter>
                         <Button variant="outline" onClick={() => setIsRestoreConfirmOpen(false)}>Cancelar</Button>
-                        <Button variant="destructive" onClick={async () => {
-                            if (editingStage) {
-                                await restoreDefaultPrompt(editingStage);
-                                setIsEditorOpen(false);
-                                setEditingStage(null);
-                                setEditingAgent(null);
-                            }
+                        <Button variant="destructive" onClick={() => {
+                            if (editingConfig) setTempPrompt(editingConfig.default_prompt || '');
                             setIsRestoreConfirmOpen(false);
                         }}>Restaurar</Button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
+            <FloatingSave dirty={globalDraft.dirty} saving={globalDraft.saving} onSave={globalDraft.save} />
+            <FloatingSave dirty={stageDraft.dirty} saving={stageDraft.saving} onSave={stageDraft.save} />
+            <FloatingSave dirty={instanceDraft.dirty} saving={instanceDraft.saving} onSave={instanceDraft.save} />
         </div>
     );
 }

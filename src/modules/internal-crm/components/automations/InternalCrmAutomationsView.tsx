@@ -1,3 +1,4 @@
+import { FloatingSave } from "@/components/ui/floating-save";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
@@ -1369,36 +1370,7 @@ export function InternalCrmAutomationsView() {
         </div>
       </div>
 
-      {hasAnyChanges ? (
-        <div className="fixed bottom-4 left-4 right-4 z-50 sm:left-auto sm:right-6 sm:w-[460px]">
-          <div className="rounded-2xl border border-primary/20 bg-background/95 shadow-[0_24px_80px_-32px_hsl(var(--foreground)/0.35)] backdrop-blur-xl">
-            <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-foreground">Alterações pendentes</p>
-                <p className="text-xs text-muted-foreground">
-                  {[
-                    settingsDirty ? 'configuração geral' : null,
-                    changedRuleCount > 0 ? pluralize(changedRuleCount, 'automacao', 'automacoes') : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' e ')}
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2 sm:justify-end">
-                <Button variant="outline" size="sm" onClick={handleDiscardAll} disabled={isSaving}>
-                  <X className="mr-1.5 h-4 w-4" />
-                  Descartar
-                </Button>
-                <Button size="sm" onClick={() => void handleSaveAllChanges()} disabled={isSaving}>
-                  {isSaving ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Save className="mr-1.5 h-4 w-4" />}
-                  Salvar tudo
-                </Button>
-              </div>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <FloatingSave dirty={hasAnyChanges} saving={isSaving} onSave={handleSaveAllChanges} onDiscard={handleDiscardAll} />
     </div>
   );
 }

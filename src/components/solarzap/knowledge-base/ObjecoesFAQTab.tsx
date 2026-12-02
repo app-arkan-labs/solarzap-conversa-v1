@@ -1,3 +1,4 @@
+import { SaveControl } from "@/components/ui/floating-save";
 import React, { useState, useEffect } from 'react';
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -401,14 +402,7 @@ export function ObjecoesFAQTab() {
                                                 <X className="w-4 h-4 mr-1" />
                                                 Cancelar
                                             </Button>
-                                            <Button size="sm" onClick={handleSaveEdit} disabled={isSaving}>
-                                                {isSaving ? (
-                                                    <Loader2 className="w-4 h-4 mr-1 animate-spin" />
-                                                ) : (
-                                                    <Save className="w-4 h-4 mr-1" />
-                                                )}
-                                                Salvar
-                                            </Button>
+                                            <SaveControl saving={isSaving} onSave={handleSaveEdit} />
                                         </div>
                                     </div>
                                 ) : (

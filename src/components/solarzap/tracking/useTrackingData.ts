@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
@@ -42,6 +42,14 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
   return { Authorization: `Bearer ${session.access_token}` };
 }
 
+function preserveDraft<T extends object>(current: T, saved: T, incoming: T): T {
+  const next = { ...incoming };
+  for (const key of Object.keys(current) as Array<keyof T>) {
+    if (JSON.stringify(current[key]) !== JSON.stringify(saved[key])) next[key] = current[key];
+  }
+  return next;
+}
+
 export function useTrackingData() {
   const { orgId } = useAuth();
   const [loading, setLoading] = useState(false);
@@ -53,6 +61,12 @@ export function useTrackingData() {
   const [revokingKey, setRevokingKey] = useState(false);
   const [settings, setSettings] = useState<TrackingSettingsForm>(DEFAULT_SETTINGS);
   const [forms, setForms] = useState<PlatformFormState>(DEFAULT_FORMS);
+  const [savedSettings, setSavedSettings] = useState<TrackingSettingsForm>(DEFAULT_SETTINGS);
+  const [savedForms, setSavedForms] = useState<PlatformFormState>(DEFAULT_FORMS);
+  const panelBaseline = useRef({ orgId, settings: DEFAULT_SETTINGS, forms: DEFAULT_FORMS });
+  const panelRequest = useRef(0);
+  const activeOrg = useRef(orgId);
+  activeOrg.current = orgId;
   const [savingPlatform, setSavingPlatform] = useState<PlatformKey | null>(null);
   const [testingPlatform, setTestingPlatform] = useState<PlatformKey | null>(null);
   const [trigger, setTrigger] = useState<TriggerDraft>(DEFAULT_TRIGGER);
@@ -114,12 +128,20 @@ export function useTrackingData() {
   const loadPanel = useCallback(
     async (silent = false) => {
       if (!orgId) return;
+      const request = ++panelRequest.current;
+      if (panelBaseline.current.orgId !== orgId) {
+        panelBaseline.current = { orgId, settings: DEFAULT_SETTINGS, forms: DEFAULT_FORMS };
+        setSettings(DEFAULT_SETTINGS);
+        setSavedSettings(DEFAULT_SETTINGS);
+        setForms(DEFAULT_FORMS);
+        setSavedForms(DEFAULT_FORMS);
+        setTrigger(DEFAULT_TRIGGER);
+        setEditingTriggerId(null);
+      }
       if (silent) setRefreshing(true);
       else setLoading(true);
 
       try {
-        await supabase.from('org_tracking_settings').upsert({ org_id: orgId }, { onConflict: 'org_id' });
-
         const [settingsResp, credsResp, triggerResp] = await Promise.all([
           supabase
             .from('org_tracking_settings')
@@ -142,13 +164,15 @@ export function useTrackingData() {
             .order('created_at', { ascending: true }),
         ]);
 
+        if (activeOrg.current !== orgId || request !== panelRequest.current) return;
+
         if (settingsResp.error) throw settingsResp.error;
         if (credsResp.error) throw credsResp.error;
         if (triggerResp.error) throw triggerResp.error;
 
         const incoming = settingsResp.data;
         const stageMap = parseStageMap(incoming?.stage_event_map);
-        setSettings({
+        const incomingSettings = {
           tracking_enabled: incoming?.tracking_enabled === true,
           auto_channel_attribution: incoming?.auto_channel_attribution !== false,
           force_channel_overwrite: incoming?.force_channel_overwrite === true,
@@ -159,8 +183,7 @@ export function useTrackingData() {
           rate_limit_per_minute: Number(incoming?.rate_limit_per_minute || 60),
           webhook_public_key: incoming?.webhook_public_key || null,
           stage_event_map: stageMap,
-        });
-
+        };
         const nextForms: PlatformFormState = {
           meta: { ...DEFAULT_FORMS.meta, enabled: incoming?.meta_capi_enabled === true },
           google_ads: { ...DEFAULT_FORMS.google_ads, enabled: incoming?.google_ads_enabled === true },
@@ -192,16 +215,16 @@ export function useTrackingData() {
           }
         });
 
-        setForms((current) => ({
-          meta: { ...nextForms.meta, meta_access_token: current.meta.meta_access_token },
-          google_ads: {
-            ...nextForms.google_ads,
-            google_client_secret: current.google_ads.google_client_secret,
-            google_refresh_token: current.google_ads.google_refresh_token,
-            google_developer_token: current.google_ads.google_developer_token,
-          },
-          ga4: { ...nextForms.ga4, ga4_api_secret: current.ga4.ga4_api_secret },
+        const previous = panelBaseline.current;
+        panelBaseline.current = { orgId, settings: incomingSettings, forms: nextForms };
+        setSettings(current => preserveDraft(current, previous.settings, incomingSettings));
+        setSavedSettings(incomingSettings);
+        setForms(current => ({
+          meta: preserveDraft(current.meta, previous.forms.meta, nextForms.meta),
+          google_ads: preserveDraft(current.google_ads, previous.forms.google_ads, nextForms.google_ads),
+          ga4: preserveDraft(current.ga4, previous.forms.ga4, nextForms.ga4),
         }));
+        setSavedForms(nextForms);
         setGoogleAdsConnected(nextGoogleAdsConnected);
         setGoogleAdsEmail(nextGoogleAdsEmail);
         if (!nextGoogleAdsConnected) {
@@ -225,8 +248,10 @@ export function useTrackingData() {
         console.error(error);
         toast.error('Falha ao carregar dados de tracking.');
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (request === panelRequest.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [orgId],
@@ -371,7 +396,7 @@ export function useTrackingData() {
   );
 
   const saveAdsSelection = useCallback(async () => {
-    if (!orgId) return;
+    if (!orgId) return false;
     setSavingSelection(true);
     try {
       const headers = await getAuthHeaders();
@@ -387,10 +412,11 @@ export function useTrackingData() {
       });
       if (error || !data?.success) throw new Error(await extractInvokeError(error, data, 'save_ads_selection_failed'));
       toast.success('Seleção salva com sucesso.');
-      void loadPanel(true);
+      return true;
     } catch (error) {
       console.error(error);
       toast.error('Falha ao salvar seleção.');
+      return false;
     } finally {
       setSavingSelection(false);
     }
@@ -479,21 +505,30 @@ export function useTrackingData() {
   // ── Mutations ──
 
   const saveSettings = useCallback(async () => {
-    if (!orgId) return;
+    if (!orgId) return false;
     setSavingSettings(true);
     try {
       const nextRate = Number(settings.rate_limit_per_minute || 60);
       const payload = {
         org_id: orgId,
-        ...settings,
+        tracking_enabled: settings.tracking_enabled,
+        auto_channel_attribution: settings.auto_channel_attribution,
+        force_channel_overwrite: settings.force_channel_overwrite,
+        google_validate_only: settings.google_validate_only,
         rate_limit_per_minute: Number.isFinite(nextRate) && nextRate > 0 ? Math.floor(nextRate) : 60,
       };
       const { error } = await supabase.from('org_tracking_settings').upsert(payload, { onConflict: 'org_id' });
       if (error) throw error;
+      if (activeOrg.current !== orgId) return true;
+      const { org_id: _orgId, ...persisted } = payload;
+      panelBaseline.current.settings = { ...panelBaseline.current.settings, ...persisted };
+      setSavedSettings(panelBaseline.current.settings);
       toast.success('Configurações gerais salvas.');
+      return true;
     } catch (error) {
       console.error(error);
       toast.error('Falha ao salvar configurações gerais.');
+      return false;
     } finally {
       setSavingSettings(false);
     }
@@ -501,7 +536,7 @@ export function useTrackingData() {
 
   const savePlatform = useCallback(
     async (platform: PlatformKey) => {
-      if (!orgId) return;
+      if (!orgId) return false;
       setSavingPlatform(platform);
       try {
         const metadata = { ...forms[platform] } as Record<string, unknown>;
@@ -539,12 +574,18 @@ export function useTrackingData() {
           .upsert({ org_id: orgId, ...settingsPatch }, { onConflict: 'org_id' });
         if (settingsError) throw settingsError;
 
+        if (activeOrg.current !== orgId) return true;
         setSettings((current) => ({ ...current, ...settingsPatch }));
+        panelBaseline.current.settings = { ...panelBaseline.current.settings, ...settingsPatch };
+        setSavedSettings(panelBaseline.current.settings);
+        panelBaseline.current.forms = { ...panelBaseline.current.forms, [platform]: forms[platform] };
+        setSavedForms(panelBaseline.current.forms);
         toast.success(`Configurações de ${formatPlatform(platform)} salvas.`);
-        void loadPanel(true);
+      return true;
       } catch (error) {
         console.error(error);
         toast.error(`Falha ao salvar ${formatPlatform(platform)}.`);
+      return false;
       } finally {
         setSavingPlatform(null);
       }
@@ -575,7 +616,7 @@ export function useTrackingData() {
   );
 
   const saveTrigger = useCallback(async () => {
-    if (!orgId || !trigger.trigger_text.trim() || !trigger.inferred_channel) return;
+    if (!orgId || !trigger.trigger_text.trim() || !trigger.inferred_channel) return false;
     setSavingTrigger(true);
     try {
       const payload = {
@@ -598,10 +639,11 @@ export function useTrackingData() {
       setTrigger(DEFAULT_TRIGGER);
       setEditingTriggerId(null);
       toast.success('Gatilho salvo.');
-      void loadPanel(true);
+      return true;
     } catch (error) {
       console.error(error);
       toast.error('Falha ao salvar gatilho.');
+      return false;
     } finally {
       setSavingTrigger(false);
     }
@@ -683,7 +725,7 @@ export function useTrackingData() {
   }, []);
 
   const saveStageMap = useCallback(async () => {
-    if (!orgId) return;
+    if (!orgId) return false;
     setSavingStageMap(true);
     try {
       const nextMap: StageEventMap = {};
@@ -699,10 +741,15 @@ export function useTrackingData() {
         .from('org_tracking_settings')
         .upsert({ org_id: orgId, stage_event_map: nextMap }, { onConflict: 'org_id' });
       if (error) throw error;
+      if (activeOrg.current !== orgId) return true;
+      panelBaseline.current.settings = { ...panelBaseline.current.settings, stage_event_map: nextMap };
+      setSavedSettings(panelBaseline.current.settings);
       toast.success('Mapeamento salvo.');
+      return true;
     } catch (error) {
       console.error(error);
       toast.error('Falha ao salvar mapeamento.');
+      return false;
     } finally {
       setSavingStageMap(false);
     }
@@ -753,6 +800,8 @@ export function useTrackingData() {
     generatingKey,
     revokingKey,
     settings,
+    savedSettings,
+    savedForms,
     setSettings,
     forms,
     setForms,

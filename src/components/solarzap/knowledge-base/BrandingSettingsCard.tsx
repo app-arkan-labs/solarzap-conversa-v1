@@ -1,3 +1,4 @@
+import { FloatingSave } from "@/components/ui/floating-save";
 import React, { useEffect, useRef, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -9,7 +10,6 @@ import {
   PROPOSAL_THEMES,
   THEME_IDS,
   getThemeById,
-  isValidThemeHex,
   normalizeThemeHex,
   toCustomThemeValue,
 } from '@/utils/proposalColorThemes';
@@ -34,11 +34,49 @@ const SECONDARY_PALETTE = [
 
 export function BrandingSettingsCard({ canEdit, className }: BrandingSettingsCardProps) {
   const { toast } = useToast();
-  const { themeId, secondaryColorHex, updateTheme, updateSecondaryColor } = useProposalTheme();
+  const { themeId: savedThemeId, secondaryColorHex: savedSecondary, updateTheme, updateSecondaryColor } = useProposalTheme();
   const { logoUrl, uploadLogo, removeLogo, loading: logoLoading } = useProposalLogo();
   const logoInputRef = useRef<HTMLInputElement>(null);
-  const [customThemeHex, setCustomThemeHex] = useState('');
-  const [customSecondaryHex, setCustomSecondaryHex] = useState('');
+  const [customThemeHex, setCustomThemeHex] = useState(() => getThemeById(savedThemeId).swatch.toUpperCase());
+  const [customSecondaryHex, setCustomSecondaryHex] = useState(() => savedSecondary?.toUpperCase() || '');
+  const [themeDraft, setThemeDraft] = useState<Parameters<typeof updateTheme>[0]>();
+  const [secondaryDraft, setSecondaryDraft] = useState<string | null | undefined>();
+  const [fileDraft, setFileDraft] = useState<File | null | undefined>();
+  const [preview, setPreview] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const themeId = themeDraft ?? savedThemeId;
+  const secondaryColorHex = secondaryDraft === undefined ? savedSecondary : secondaryDraft;
+
+  useEffect(() => {
+    if (!fileDraft) { setPreview(undefined); return; }
+    const url = URL.createObjectURL(fileDraft);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [fileDraft]);
+  const displayedLogo = fileDraft === undefined ? logoUrl : preview;
+  const primaryInputChanged = customThemeHex.trim().toUpperCase() !== getThemeById(themeId).swatch.toUpperCase();
+  const secondaryInputChanged = customSecondaryHex.trim().toUpperCase() !== (secondaryColorHex || '').toUpperCase();
+  const dirty = canEdit && (themeDraft !== undefined || secondaryDraft !== undefined || fileDraft !== undefined
+    || primaryInputChanged || secondaryInputChanged);
+  const saveChanges = async () => {
+    const primary = primaryInputChanged ? toCustomThemeValue(customThemeHex) : themeDraft;
+    const secondary = secondaryInputChanged ? (customSecondaryHex ? normalizeThemeHex(customSecondaryHex) : null) : secondaryDraft;
+    if ((primaryInputChanged && !primary) || (secondaryInputChanged && customSecondaryHex && !secondary)) {
+      toast({ title: 'Cor inválida', description: 'Use um código HEX válido, como #1D4ED8.', variant: 'destructive' });
+      return;
+    }
+    setSaving(true);
+    try {
+      if (primary) { await updateTheme(primary); setThemeDraft(undefined); }
+      if (secondary !== undefined) { await updateSecondaryColor(secondary); setSecondaryDraft(undefined); }
+      if (fileDraft !== undefined) {
+        const ok = await (fileDraft ? uploadLogo(fileDraft) : removeLogo());
+        if (ok !== false) setFileDraft(undefined);
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
 
   useEffect(() => {
     const themeHex = getThemeById(themeId).swatch;
@@ -49,32 +87,9 @@ export function BrandingSettingsCard({ canEdit, className }: BrandingSettingsCar
     setCustomSecondaryHex(secondaryColorHex ? secondaryColorHex.toUpperCase() : '');
   }, [secondaryColorHex]);
 
-  const handleApplyCustomTheme = () => {
-    if (!canEdit || !customThemeHex.trim()) return;
-    if (!isValidThemeHex(customThemeHex)) {
-      toast({ title: 'Cor inválida', description: 'Use um código HEX válido, ex: #1D4ED8', variant: 'destructive' });
-      return;
-    }
-    const customValue = toCustomThemeValue(customThemeHex);
-    if (!customValue) return;
-    void updateTheme(customValue);
-    setCustomThemeHex(customValue.replace('custom:', '').toUpperCase());
-  };
-
-  const handleApplySecondaryColor = () => {
-    if (!canEdit) return;
-    const normalized = normalizeThemeHex(customSecondaryHex || '');
-    if (!normalized) {
-      toast({ title: 'Cor secundária inválida', description: 'Use um código HEX válido, ex: #1D4ED8', variant: 'destructive' });
-      return;
-    }
-    void updateSecondaryColor(normalized);
-    setCustomSecondaryHex(normalized.toUpperCase());
-  };
-
   const handleResetSecondaryColor = () => {
     if (!canEdit) return;
-    void updateSecondaryColor(null);
+    setSecondaryDraft(savedSecondary ? null : undefined);
     setCustomSecondaryHex('');
   };
 
@@ -98,7 +113,7 @@ export function BrandingSettingsCard({ canEdit, className }: BrandingSettingsCar
           disabled={!canEdit || logoLoading}
           onChange={(event) => {
             const file = event.target.files?.[0];
-            if (file && canEdit) void uploadLogo(file);
+            if (file && canEdit) setFileDraft(file);
             event.target.value = '';
           }}
         />
@@ -106,7 +121,7 @@ export function BrandingSettingsCard({ canEdit, className }: BrandingSettingsCar
         <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:gap-6">
           <div className="flex flex-col gap-2 min-w-[140px]">
             <span className="text-xs font-medium text-muted-foreground">Logo</span>
-            {logoUrl ? (
+            {displayedLogo ? (
               <div className="relative w-10 h-10">
                 <button
                   type="button"
@@ -115,14 +130,14 @@ export function BrandingSettingsCard({ canEdit, className }: BrandingSettingsCar
                   disabled={!canEdit || logoLoading}
                   className="w-10 h-10 rounded-lg border border-border overflow-hidden bg-card hover:ring-2 hover:ring-primary/40 transition-all disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  <img src={logoUrl} alt="Logo da empresa" className="w-full h-full object-contain p-0.5" />
+                  <img src={displayedLogo} alt="Logo da empresa" className="w-full h-full object-contain p-0.5" />
                 </button>
                 <button
                   type="button"
                   title="Remover logo"
                   onClick={() => {
                     if (!canEdit) return;
-                    void removeLogo();
+                    setFileDraft(null);
                   }}
                   disabled={!canEdit || logoLoading}
                   className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-destructive/10 text-destructive hover:bg-destructive/20 flex items-center justify-center disabled:opacity-60 disabled:cursor-not-allowed"
@@ -165,7 +180,7 @@ export function BrandingSettingsCard({ canEdit, className }: BrandingSettingsCar
                       onClick={() => {
                         if (!canEdit) return;
                         setCustomThemeHex(String(theme.swatch || '').toUpperCase());
-                        void updateTheme(id);
+                        setThemeDraft(id === savedThemeId ? undefined : id);
                       }}
                       className={cn(
                         'w-6 h-6 rounded-full border border-black/10 transition-all shadow-sm disabled:opacity-60 disabled:cursor-not-allowed',
@@ -185,9 +200,7 @@ export function BrandingSettingsCard({ canEdit, className }: BrandingSettingsCar
                   className="h-8 w-28 text-xs uppercase"
                   disabled={!canEdit}
                 />
-                <Button type="button" variant="outline" size="sm" className="h-8" onClick={handleApplyCustomTheme} disabled={!canEdit}>
-                  Aplicar
-                </Button>
+
               </div>
             </div>
           </div>
@@ -205,7 +218,7 @@ export function BrandingSettingsCard({ canEdit, className }: BrandingSettingsCar
                     onClick={() => {
                       if (!canEdit) return;
                       setCustomSecondaryHex(hex);
-                      void updateSecondaryColor(hex);
+                      setSecondaryDraft(hex === savedSecondary ? undefined : hex);
                     }}
                     className={cn(
                       'w-5 h-5 rounded-full border border-black/10 transition-all shadow-sm disabled:opacity-60 disabled:cursor-not-allowed',
@@ -224,9 +237,7 @@ export function BrandingSettingsCard({ canEdit, className }: BrandingSettingsCar
                   className="h-8 w-28 text-xs uppercase"
                   disabled={!canEdit}
                 />
-                <Button type="button" variant="outline" size="sm" className="h-8" onClick={handleApplySecondaryColor} disabled={!canEdit}>
-                  Aplicar
-                </Button>
+
                 <Button type="button" variant="ghost" size="sm" className="h-8 px-2" onClick={handleResetSecondaryColor} disabled={!canEdit}>
                   Auto
                 </Button>
@@ -239,6 +250,7 @@ export function BrandingSettingsCard({ canEdit, className }: BrandingSettingsCar
           <p className="text-xs text-muted-foreground">Somente owner/admin podem alterar a identidade visual.</p>
         ) : null}
       </CardContent>
+      <FloatingSave dirty={dirty} saving={saving || logoLoading} onSave={saveChanges} />
     </Card>
   );
 }

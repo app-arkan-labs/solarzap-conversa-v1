@@ -1,4 +1,7 @@
-import { useState, useEffect } from "react";
+import { FloatingSave } from "@/components/ui/floating-save";
+import { useExplicitSave } from "@/hooks/useExplicitSave";
+import { useAuth } from "@/contexts/AuthContext";
+import { useState } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
@@ -93,38 +96,20 @@ interface Props {
 
 export function NotificationConfigPanel({ onClose }: Props) {
   const { toast } = useToast();
-  const { settings, loading, saving, updateSettings } =
-    useNotificationSettings();
+  const { orgId } = useAuth();
+  const { settings: saved, loading, updateSettings } = useNotificationSettings();
+  const { value: settings, dirty, edit, save, saving } = useExplicitSave(saved, updateSettings, orgId);
   const [emailInput, setEmailInput] = useState("");
   const [whatsappInput, setWhatsappInput] = useState("");
-  const [emailRecipients, setEmailRecipients] = useState<string[]>([]);
-  const [whatsappRecipients, setWhatsappRecipients] = useState<string[]>([]);
-  const [senderNameInput, setSenderNameInput] = useState("");
-  const [replyToInput, setReplyToInput] = useState("");
+  const emailRecipients = normalizeRecipients(settings?.email_recipients || [], "email");
+  const whatsappRecipients = normalizeRecipients(settings?.whatsapp_recipients || [], "whatsapp");
   const [tzOpen, setTzOpen] = useState(false);
 
-  useEffect(() => {
-    if (settings) {
-      setWhatsappRecipients(
-        normalizeRecipients(settings.whatsapp_recipients || [], "whatsapp"),
-      );
-      setEmailRecipients(
-        normalizeRecipients(settings.email_recipients || [], "email"),
-      );
-      setSenderNameInput(settings.email_sender_name || "");
-      setReplyToInput(settings.email_reply_to || "");
-    }
-  }, [settings]);
-
-  const save = async (patch: Record<string, unknown>) => {
+  const saveChanges = async () => {
     try {
-      await updateSettings(patch);
+      if (await save()) toast({ title: "Configurações salvas" });
     } catch {
-      toast({
-        title: "Erro ao salvar",
-        description: "Tente novamente.",
-        variant: "destructive",
-      });
+      toast({ title: "Erro ao salvar", description: "Tente novamente.", variant: "destructive" });
     }
   };
 
@@ -146,15 +131,13 @@ export function NotificationConfigPanel({ onClose }: Props) {
       setWhatsappInput("");
       return;
     }
-    setWhatsappRecipients(result.next);
     setWhatsappInput("");
-    await save({ whatsapp_recipients: result.next });
+    edit({ whatsapp_recipients: result.next });
   };
 
   const removeWhatsappRecipient = async (value: string) => {
     const next = removeRecipient(whatsappRecipients, value, "whatsapp");
-    setWhatsappRecipients(next);
-    await save({ whatsapp_recipients: next });
+    edit({ whatsapp_recipients: next });
   };
 
   const addEmailRecipients = async () => {
@@ -171,19 +154,17 @@ export function NotificationConfigPanel({ onClose }: Props) {
       setEmailInput("");
       return;
     }
-    setEmailRecipients(result.next);
     setEmailInput("");
-    await save({ email_recipients: result.next });
+    edit({ email_recipients: result.next });
   };
 
   const removeEmailRecipient = async (value: string) => {
     const next = removeRecipient(emailRecipients, value, "email");
-    setEmailRecipients(next);
-    await save({ email_recipients: next });
+    edit({ email_recipients: next });
   };
 
   const handleWhatsappToggle = async (nextValue: boolean) => {
-    await save({ enabled_whatsapp: nextValue });
+    edit({ enabled_whatsapp: nextValue });
   };
 
   const on = !!settings?.enabled_notifications;
@@ -246,7 +227,7 @@ export function NotificationConfigPanel({ onClose }: Props) {
                 </div>
                 <Switch
                   checked={on}
-                  onCheckedChange={(v) => save({ enabled_notifications: v })}
+                  onCheckedChange={(v) => edit({ enabled_notifications: v })}
                   data-testid="notification-global-toggle"
                   className="data-[state=checked]:bg-emerald-500"
                 />
@@ -408,7 +389,7 @@ export function NotificationConfigPanel({ onClose }: Props) {
                   </div>
                   <Switch
                     checked={!!settings?.enabled_email}
-                    onCheckedChange={(v) => save({ enabled_email: v })}
+                    onCheckedChange={(v) => edit({ enabled_email: v })}
                     disabled={!on}
                     data-testid="notification-email-toggle"
                     className="data-[state=checked]:bg-blue-500"
@@ -532,7 +513,7 @@ export function NotificationConfigPanel({ onClose }: Props) {
                   </div>
                   <Switch
                     checked={!!settings?.enabled_reminders}
-                    onCheckedChange={(v) => save({ enabled_reminders: v })}
+                    onCheckedChange={(v) => edit({ enabled_reminders: v })}
                     disabled={!on}
                     className="data-[state=checked]:bg-amber-500"
                   />
@@ -579,7 +560,7 @@ export function NotificationConfigPanel({ onClose }: Props) {
                   </div>
                   <Switch
                     checked={settings?.evt_novo_lead !== false}
-                    onCheckedChange={(v) => save({ evt_novo_lead: v })}
+                    onCheckedChange={(v) => edit({ evt_novo_lead: v })}
                     disabled={!on}
                     className="data-[state=checked]:bg-emerald-500 scale-90"
                   />
@@ -614,7 +595,7 @@ export function NotificationConfigPanel({ onClose }: Props) {
                   </div>
                   <Switch
                     checked={settings?.evt_stage_changed !== false}
-                    onCheckedChange={(v) => save({ evt_stage_changed: v })}
+                    onCheckedChange={(v) => edit({ evt_stage_changed: v })}
                     disabled={!on}
                     className="data-[state=checked]:bg-blue-500 scale-90"
                   />
@@ -649,7 +630,7 @@ export function NotificationConfigPanel({ onClose }: Props) {
                   </div>
                   <Switch
                     checked={settings?.evt_visita_agendada !== false}
-                    onCheckedChange={(v) => save({ evt_visita_agendada: v })}
+                    onCheckedChange={(v) => edit({ evt_visita_agendada: v })}
                     disabled={!on}
                     className="data-[state=checked]:bg-teal-500 scale-90"
                   />
@@ -684,7 +665,7 @@ export function NotificationConfigPanel({ onClose }: Props) {
                   </div>
                   <Switch
                     checked={settings?.evt_visita_realizada !== false}
-                    onCheckedChange={(v) => save({ evt_visita_realizada: v })}
+                    onCheckedChange={(v) => edit({ evt_visita_realizada: v })}
                     disabled={!on}
                     className="data-[state=checked]:bg-green-500 scale-90"
                   />
@@ -719,7 +700,7 @@ export function NotificationConfigPanel({ onClose }: Props) {
                   </div>
                   <Switch
                     checked={settings?.evt_chamada_agendada !== false}
-                    onCheckedChange={(v) => save({ evt_chamada_agendada: v })}
+                    onCheckedChange={(v) => edit({ evt_chamada_agendada: v })}
                     disabled={!on}
                     className="data-[state=checked]:bg-purple-500 scale-90"
                   />
@@ -754,7 +735,7 @@ export function NotificationConfigPanel({ onClose }: Props) {
                   </div>
                   <Switch
                     checked={settings?.evt_chamada_realizada !== false}
-                    onCheckedChange={(v) => save({ evt_chamada_realizada: v })}
+                    onCheckedChange={(v) => edit({ evt_chamada_realizada: v })}
                     disabled={!on}
                     className="data-[state=checked]:bg-green-600 scale-90"
                   />
@@ -790,7 +771,7 @@ export function NotificationConfigPanel({ onClose }: Props) {
                   <Switch
                     checked={settings?.evt_financiamento_update !== false}
                     onCheckedChange={(v) =>
-                      save({ evt_financiamento_update: v })
+                      edit({ evt_financiamento_update: v })
                     }
                     disabled={!on}
                     className="data-[state=checked]:bg-amber-500 scale-90"
@@ -827,7 +808,7 @@ export function NotificationConfigPanel({ onClose }: Props) {
                   <Switch
                     checked={settings?.evt_installment_due_check !== false}
                     onCheckedChange={(v) =>
-                      save({ evt_installment_due_check: v })
+                      edit({ evt_installment_due_check: v })
                     }
                     disabled={!on}
                     className="data-[state=checked]:bg-emerald-500 scale-90"
@@ -872,7 +853,7 @@ export function NotificationConfigPanel({ onClose }: Props) {
                   </div>
                   <Switch
                     checked={!!settings?.daily_digest_enabled}
-                    onCheckedChange={(v) => save({ daily_digest_enabled: v })}
+                    onCheckedChange={(v) => edit({ daily_digest_enabled: v })}
                     disabled={!on}
                     className="data-[state=checked]:bg-violet-500"
                   />
@@ -891,7 +872,7 @@ export function NotificationConfigPanel({ onClose }: Props) {
                         5,
                       )}
                       onChange={(e) =>
-                        save({ daily_digest_time: `${e.target.value}:00` })
+                        edit({ daily_digest_time: `${e.target.value}:00` })
                       }
                     />
                   </div>
@@ -928,7 +909,7 @@ export function NotificationConfigPanel({ onClose }: Props) {
                   </div>
                   <Switch
                     checked={!!settings?.weekly_digest_enabled}
-                    onCheckedChange={(v) => save({ weekly_digest_enabled: v })}
+                    onCheckedChange={(v) => edit({ weekly_digest_enabled: v })}
                     disabled={!on}
                     className="data-[state=checked]:bg-violet-500"
                   />
@@ -947,7 +928,7 @@ export function NotificationConfigPanel({ onClose }: Props) {
                         5,
                       )}
                       onChange={(e) =>
-                        save({ weekly_digest_time: `${e.target.value}:00` })
+                        edit({ weekly_digest_time: `${e.target.value}:00` })
                       }
                     />
                   </div>
@@ -991,7 +972,7 @@ export function NotificationConfigPanel({ onClose }: Props) {
                               key={tz}
                               value={tz}
                               onSelect={() => {
-                                save({ timezone: tz });
+                                edit({ timezone: tz });
                                 setTzOpen(false);
                               }}
                             >
@@ -1015,16 +996,10 @@ export function NotificationConfigPanel({ onClose }: Props) {
               </div>
             </section>
 
-            {/* Saving indicator */}
-            {saving && (
-              <div className="flex items-center gap-2 text-xs text-muted-foreground px-1">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                Salvando...
-              </div>
-            )}
           </div>
         </ScrollArea>
       )}
+      <FloatingSave dirty={dirty} saving={saving} disabled={loading} onSave={saveChanges} />
     </div>
   );
 }

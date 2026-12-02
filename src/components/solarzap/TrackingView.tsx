@@ -1,3 +1,4 @@
+import { FloatingSave } from "@/components/ui/floating-save";
 import { useState } from 'react';
 import {
   AlertCircle,
@@ -61,7 +62,7 @@ export function TrackingView() {
   const isMobileViewport = useMobileViewport();
   const {
     orgId, loading, refreshing, loadingDeliveries, savingSettings, savingStageMap,
-    generatingKey, revokingKey, settings, setSettings, forms, setForms,
+    generatingKey, revokingKey, settings, savedSettings, savedForms, setSettings, forms, setForms,
     savingPlatform, testingPlatform, trigger, setTrigger,
     editingTriggerId, setEditingTriggerId, savingTrigger, deletingTriggerId,
     triggers, deliveries, periodDays, setPeriodDays,
@@ -78,6 +79,42 @@ export function TrackingView() {
   } = useTrackingData();
 
   const [scriptVisible, setScriptVisible] = useState(false);
+  const generalKeys = ['tracking_enabled', 'auto_channel_attribution', 'force_channel_overwrite', 'google_validate_only', 'rate_limit_per_minute'] as const;
+  const generalDirty = generalKeys.some(key => savedSettings[key] !== settings[key]);
+  const mapDirty = JSON.stringify(savedSettings.stage_event_map) !== JSON.stringify(settings.stage_event_map);
+  const platforms = (['meta', 'google_ads', 'ga4'] as const).filter(key => JSON.stringify(forms[key]) !== JSON.stringify(savedForms[key]));
+  const existingTrigger = triggers.find(row => row.id === editingTriggerId);
+  const originalTrigger = existingTrigger ? {
+    trigger_text: existingTrigger.trigger_text,
+    match_type: existingTrigger.match_type,
+    inferred_channel: existingTrigger.inferred_channel,
+    campaign_name: existingTrigger.campaign_name || '',
+    priority: existingTrigger.priority,
+    is_active: existingTrigger.is_active,
+  } : DEFAULT_TRIGGER;
+  const triggerDirty = JSON.stringify(originalTrigger) !== JSON.stringify(trigger);
+  const trackingDirty = generalDirty || mapDirty || platforms.length > 0 || triggerDirty;
+  const trackingSaving = savingSettings || savingStageMap || !!savingPlatform || savingTrigger || savingSelection;
+  const saveTracking = async () => {
+    if (generalDirty) await saveSettings();
+    if (mapDirty) await saveStageMap();
+    for (const platform of platforms) {
+      if (platform === 'google_ads' && googleAdsConnected) {
+        const selectionChanged = (['google_customer_id', 'google_conversion_action_id', 'google_mcc_id'] as const)
+          .some(key => forms.google_ads[key] !== savedForms.google_ads[key]);
+        if (selectionChanged && !await saveAdsSelection()) continue;
+      }
+      await savePlatform(platform);
+    }
+    if (triggerDirty) {
+      if (!trigger.trigger_text.trim() || !trigger.inferred_channel) {
+        toast.error('Informe a mensagem e o canal do gatilho.');
+      } else {
+        await saveTrigger();
+      }
+    }
+    await loadPanel(true);
+  };
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [confirmRevokeOpen, setConfirmRevokeOpen] = useState(false);
   const [activationChecklist, setActivationChecklist] = useState({
@@ -250,10 +287,7 @@ export function TrackingView() {
                       />
                       <p className="text-xs text-muted-foreground">Limite máximo de requisições de webhook por minuto. Protege contra spam/bots.</p>
                     </div>
-                    <Button className="gap-2" onClick={() => void saveSettings()} disabled={savingSettings}>
-                      {savingSettings ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                      Salvar configurações
-                    </Button>
+
                   </div>
                   <p className="text-xs text-muted-foreground">Para envio real no Google Ads, o lead precisa ter <code className="px-1 bg-muted rounded">gclid</code>, <code className="px-1 bg-muted rounded">gbraid</code> ou <code className="px-1 bg-muted rounded">wbraid</code>. Sem isso, o evento pode ser validado, mas não enviado como conversão offline.</p>
                 </CardContent>
@@ -305,9 +339,7 @@ export function TrackingView() {
                       <Input value={forms.meta.meta_test_event_code} onChange={(event) => setForms((current) => ({ ...current, meta: { ...current.meta, meta_test_event_code: event.target.value } }))} placeholder="Opcional" />
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      <Button className="gap-2" onClick={() => void savePlatform('meta')} disabled={savingPlatform === 'meta'}>
-                        {savingPlatform === 'meta' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Salvar
-                      </Button>
+
                       <Button variant="outline" className="gap-2" onClick={() => void testPlatform('meta')} disabled={testingPlatform === 'meta'}>
                         {testingPlatform === 'meta' ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} Testar conexão
                       </Button>
@@ -367,7 +399,7 @@ export function TrackingView() {
                             <SecretField label="Refresh Token" placeholder="Insira o refresh token" value={forms.google_ads.google_refresh_token} visible={secretVisibility.google_refresh_token} onToggle={() => toggleSecretField('google_refresh_token')} onChange={(value) => setForms((current) => ({ ...current, google_ads: { ...current.google_ads, google_refresh_token: value } }))} />
                             <SecretField label="Developer Token" placeholder="Insira o developer token" value={forms.google_ads.google_developer_token} visible={secretVisibility.google_developer_token} onToggle={() => toggleSecretField('google_developer_token')} onChange={(value) => setForms((current) => ({ ...current, google_ads: { ...current.google_ads, google_developer_token: value } }))} />
                             <div className="flex flex-wrap gap-2">
-                              <Button className="gap-2" onClick={() => void savePlatform('google_ads')} disabled={savingPlatform === 'google_ads'}>{savingPlatform === 'google_ads' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Salvar</Button>
+
                               <Button variant="outline" className="gap-2" onClick={() => void testPlatform('google_ads')} disabled={testingPlatform === 'google_ads'}>{testingPlatform === 'google_ads' ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} Testar conexão</Button>
                             </div>
                           </div>
@@ -457,13 +489,7 @@ export function TrackingView() {
                       </div>
 
                       <div className="flex flex-wrap gap-2">
-                        <Button
-                          className="gap-2"
-                          onClick={() => void saveAdsSelection()}
-                          disabled={savingSelection || !forms.google_ads.google_customer_id || !forms.google_ads.google_conversion_action_id}
-                        >
-                          {savingSelection ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Salvar seleção
-                        </Button>
+
                         <Button variant="outline" className="gap-2" onClick={() => void testPlatform('google_ads')} disabled={testingPlatform === 'google_ads'}>
                           {testingPlatform === 'google_ads' ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} Testar conexão
                         </Button>
@@ -499,7 +525,7 @@ export function TrackingView() {
                     <div className="space-y-2"><Label>Measurement ID</Label><Input value={forms.ga4.ga4_measurement_id} onChange={(event) => setForms((current) => ({ ...current, ga4: { ...current.ga4, ga4_measurement_id: event.target.value } }))} placeholder="Ex: G-XXXXXXXXXX" /></div>
                     <SecretField label="API Secret" placeholder="Insira o API Secret" value={forms.ga4.ga4_api_secret} visible={secretVisibility.ga4_api_secret} onToggle={() => toggleSecretField('ga4_api_secret')} onChange={(value) => setForms((current) => ({ ...current, ga4: { ...current.ga4, ga4_api_secret: value } }))} />
                     <div className="flex flex-wrap gap-2">
-                      <Button className="gap-2" onClick={() => void savePlatform('ga4')} disabled={savingPlatform === 'ga4'}>{savingPlatform === 'ga4' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Salvar</Button>
+
                       <Button variant="outline" className="gap-2" onClick={() => void testPlatform('ga4')} disabled={testingPlatform === 'ga4'}>{testingPlatform === 'ga4' ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} Testar conexão</Button>
                     </div>
                   </CardContent>
@@ -763,7 +789,7 @@ export function TrackingView() {
                     </Table>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <Button className="gap-2" onClick={() => void saveStageMap()} disabled={savingStageMap}>{savingStageMap ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Salvar mapeamento</Button>
+
                     <Button variant="outline" onClick={restoreDefaultStageMap}>Restaurar padrão</Button>
                   </div>
                 </CardContent>
@@ -819,10 +845,7 @@ export function TrackingView() {
                       <Switch checked={trigger.is_active} onCheckedChange={(value) => setTrigger((current) => ({ ...current, is_active: value }))} />
                       <span className="text-sm">Ativo</span>
                     </label>
-                    <Button className="gap-2" onClick={() => void saveTrigger()} disabled={savingTrigger}>
-                      {savingTrigger ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                      {editingTriggerId ? 'Atualizar gatilho' : 'Salvar gatilho'}
-                    </Button>
+
                     {editingTriggerId && (
                       <Button variant="outline" onClick={() => { setEditingTriggerId(null); setTrigger(DEFAULT_TRIGGER); }}>
                         Cancelar edição
@@ -992,6 +1015,7 @@ export function TrackingView() {
         </div>
       </div>
     </div>
+      <FloatingSave dirty={trackingDirty} saving={trackingSaving} onSave={saveTracking} />
     </div>
   );
 }

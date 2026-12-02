@@ -1,3 +1,4 @@
+import { SaveControl } from "@/components/ui/floating-save";
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -953,16 +954,7 @@ export function ProjectPaidFinanceModal({
               Próximo
             </Button>
           ) : (
-            <Button type="button" onClick={handleSave} disabled={disableSave}>
-              {isSaving ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Salvando...
-                </>
-              ) : (
-                'Salvar e continuar'
-              )}
-            </Button>
+            <SaveControl disabled={disableSave} onSave={handleSave} />
           )}
         </DialogFooter>
       </DialogContent>

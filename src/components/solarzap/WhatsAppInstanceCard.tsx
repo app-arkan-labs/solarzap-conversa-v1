@@ -1,3 +1,4 @@
+import { FloatingSave, SaveControl } from "@/components/ui/floating-save";
 import { useState } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -60,6 +61,7 @@ export function WhatsAppInstanceCard({
   const { settings: aiSettings } = useAISettings(); // Get Global Settings
   const [renameDialogOpen, setRenameDialogOpen] = useState(false);
   const [newName, setNewName] = useState(instance.display_name);
+  const [aiDraft, setAiDraft] = useState<boolean>();
 
   const statusConfig = {
     connected: {
@@ -144,8 +146,8 @@ export function WhatsAppInstanceCard({
               >
                 <span className="font-medium text-muted-foreground">IA</span>
                 <Switch
-                  checked={!!instance.ai_enabled}
-                  onCheckedChange={(checked) => onToggleAiEnabled(instance.instance_name, checked)}
+                  checked={aiDraft ?? !!instance.ai_enabled}
+                  onCheckedChange={setAiDraft}
                   disabled={isLoading}
                   className="scale-75 origin-right data-[state=checked]:bg-green-500"
                 />
@@ -248,12 +250,16 @@ export function WhatsAppInstanceCard({
           />
           <AlertDialogFooter>
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <AlertDialogAction onClick={handleRename}>
-              Salvar
-            </AlertDialogAction>
+            {newName.trim() && newName.trim() !== instance.display_name && <SaveControl onSave={handleRename} />}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <FloatingSave dirty={aiDraft !== undefined && aiDraft !== !!instance.ai_enabled} saving={isLoading}
+        onSave={async () => {
+          if (aiDraft === undefined) return;
+          await onToggleAiEnabled(instance.instance_name, aiDraft);
+          setAiDraft(undefined);
+        }} />
     </>
   );
 }

@@ -183,7 +183,7 @@ test('M8 admin members: list, invite(default), update, remove', async ({ page })
     await rowCanViewToggle.check();
   }
 
-  await page.getByTestId(`member-save-${state.invitedUserId}`).click();
+  await page.getByTestId('save-control').click();
 
   await expect
     .poll(

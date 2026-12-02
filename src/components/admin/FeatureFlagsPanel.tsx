@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { FloatingSave } from '@/components/ui/floating-save';
+import { useExplicitSave } from '@/hooks/useExplicitSave';
 import { Loader2, Plus, Search } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -75,6 +77,25 @@ export default function FeatureFlagsPanel({
 
   const flags = flagsQuery.data?.flags ?? [];
   const canOverride = useMemo(() => !!orgId, [orgId]);
+  const overrides = useExplicitSave<Record<string, boolean>>(
+    Object.fromEntries(flags.map(flag => [flag.flag_key, flag.effective_enabled === true])),
+    async patch => {
+      if (!orgId) return false;
+      if (!overrideReason.trim()) {
+        toast({ title: 'Motivo obrigatório', description: 'Informe o motivo do override.', variant: 'destructive' });
+        return false;
+      }
+      try {
+        for (const [flagKey, enabled] of Object.entries(patch)) {
+          await overrideMutation.mutateAsync({ action: 'set_org_feature', org_id: orgId, flag_key: flagKey, enabled, reason: overrideReason.trim() });
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    orgId,
+  );
 
   const filteredFlags = useMemo(() => {
     if (!search.trim()) return flags;
@@ -99,21 +120,6 @@ export default function FeatureFlagsPanel({
       description: flagDescription.trim() || null,
       default_enabled: defaultEnabled,
       reason: createReason.trim(),
-    });
-  };
-
-  const handleToggleOverride = (nextEnabled: boolean, currentFlagKey: string) => {
-    if (!orgId) return;
-    if (!overrideReason.trim()) {
-      toast({ title: 'Motivo obrigatório', description: 'Informe o motivo do override.', variant: 'destructive' });
-      return;
-    }
-    overrideMutation.mutate({
-      action: 'set_org_feature',
-      org_id: orgId,
-      flag_key: currentFlagKey,
-      enabled: nextEnabled,
-      reason: overrideReason.trim(),
     });
   };
 
@@ -212,8 +218,8 @@ export default function FeatureFlagsPanel({
                   {canOverride && (
                     <TableCell className="text-center pr-5">
                       <Switch
-                        checked={effective}
-                        onCheckedChange={(next) => handleToggleOverride(next, flag.flag_key)}
+                        checked={overrides.value?.[flag.flag_key] ?? effective}
+                        onCheckedChange={(next) => overrides.edit({ [flag.flag_key]: next })}
                         disabled={overrideMutation.isPending}
                       />
                     </TableCell>
@@ -231,6 +237,7 @@ export default function FeatureFlagsPanel({
           </TableBody>
         </Table>
       </CardContent>
+      <FloatingSave dirty={overrides.dirty} saving={overrides.saving} onSave={overrides.save} />
     </Card>
   );
 }

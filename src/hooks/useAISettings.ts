@@ -575,9 +575,11 @@ export function useAISettings() {
 
       toast({ title: 'Configurações atualizadas!' });
       await fetchSettings();
+      return true;
     } catch (error) {
       console.error('Error updating settings:', error);
       toast({ title: 'Erro ao atualizar', variant: 'destructive' });
+      return false;
     }
   };
 
@@ -712,9 +714,11 @@ export function useAISettings() {
 
       toast({ title: 'Agente atualizado!' });
       await fetchSettings();
+      return true;
     } catch (error) {
       console.error('Error updating stage config:', error);
       toast({ title: 'Erro ao atualizar agente', variant: 'destructive' });
+      return false;
     }
   };
 

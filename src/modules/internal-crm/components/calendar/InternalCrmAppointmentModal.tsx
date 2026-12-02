@@ -1,3 +1,4 @@
+import { SaveControl } from "@/components/ui/floating-save";
 import { useEffect, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -405,7 +406,7 @@ export function InternalCrmAppointmentModal(props: InternalCrmAppointmentModalPr
             </div>
             <div className="flex gap-2">
               <Button variant="outline" onClick={() => props.onOpenChange(false)} disabled={props.isSubmitting}>Cancelar</Button>
-              <Button onClick={() => void handleSave()} disabled={!canSave || props.isSubmitting}>Salvar</Button>
+              <SaveControl disabled={!canSave} saving={props.isSubmitting} onSave={handleSave} />
             </div>
           </DialogFooter>
         </DialogContent>

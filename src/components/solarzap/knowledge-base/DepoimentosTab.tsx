@@ -1,3 +1,4 @@
+import { SaveControl } from "@/components/ui/floating-save";
 import React, { useState, useEffect, useRef } from 'react';
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -594,10 +595,7 @@ export function DepoimentosTab() {
                                 <ChevronRight className="w-4 h-4" />
                             </Button>
                         ) : (
-                            <Button onClick={handleSave} disabled={isSaving || isUploading} className="gap-2 bg-purple-600 hover:bg-purple-700">
-                                {isSaving || isUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                                {isUploading ? 'Enviando mídia...' : 'Salvar Depoimento'}
-                            </Button>
+                            <SaveControl saving={isSaving || isUploading} onSave={handleSave} />
                         )}
                     </div>
                 </DialogContent>

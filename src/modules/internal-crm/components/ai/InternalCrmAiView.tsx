@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { FloatingSave } from "@/components/ui/floating-save";
+import { useEffect, useRef, useState } from 'react';
 import { Bot, Loader2, PlayCircle, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -34,11 +35,13 @@ export function InternalCrmAiView() {
     default_prompt: '',
   });
   const [stageConfigs, setStageConfigs] = useState<StageConfig[]>([]);
+  const saved = useRef(JSON.stringify([draft, stageConfigs]));
+  const dirty = saved.current !== JSON.stringify([draft, stageConfigs]);
 
   useEffect(() => {
     if (!settings) return;
 
-    setDraft({
+    const loaded = {
       is_enabled: settings.is_enabled,
       qualification_enabled: settings.qualification_enabled,
       follow_up_enabled: settings.follow_up_enabled,
@@ -47,8 +50,11 @@ export function InternalCrmAiView() {
       model: settings.model || '',
       timezone: settings.timezone || 'America/Sao_Paulo',
       default_prompt: settings.default_prompt || '',
-    });
-    setStageConfigs(settings.stage_configs || []);
+    };
+    const loadedStages = settings.stage_configs || [];
+    saved.current = JSON.stringify([loaded, loadedStages]);
+    setDraft(loaded);
+    setStageConfigs(loadedStages);
   }, [settings]);
 
   async function handleSaveSettings() {
@@ -170,10 +176,7 @@ export function InternalCrmAiView() {
               />
             </div>
 
-            <Button onClick={() => void handleSaveSettings()} disabled={aiModule.upsertAiSettingsMutation.isPending}>
-              <Save className="mr-2 h-4 w-4" />
-              Salvar configuração
-            </Button>
+            <FloatingSave dirty={dirty} saving={aiModule.upsertAiSettingsMutation.isPending} onSave={handleSaveSettings} />
 
             <Button
               variant="outline"

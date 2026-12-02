@@ -1,3 +1,4 @@
+import { SaveControl } from "@/components/ui/floating-save";
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Upload, FileSpreadsheet, Plus, Trash2, Loader2, Sparkles, RefreshCw, Phone, Users } from 'lucide-react';
 import {
@@ -817,14 +818,7 @@ export function BroadcastCampaignModal({ isOpen, onClose, instances, onSubmit }:
 
           {step === 5 && (
             <>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={isSubmitting}
-                onClick={() => void handleSubmit(false)}
-              >
-                {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Salvar rascunho'}
-              </Button>
+              <SaveControl saving={isSubmitting} label="Salvar rascunho" onSave={() => handleSubmit(false)} />
               <Button
                 type="button"
                 disabled={isSubmitting}

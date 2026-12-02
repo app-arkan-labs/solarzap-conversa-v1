@@ -1,3 +1,4 @@
+import { FloatingSave } from "@/components/ui/floating-save";
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Loader2, RefreshCw, Users, UserPlus, Shield, Eye, Trash2, Save, Settings2, Bot, Zap, Plug, Building2, User, Ban, Sparkles, UserCheck, UserCog } from 'lucide-react';
@@ -488,20 +489,7 @@ export default function AdminMembersPage({ embedded = false }: AdminMembersPageP
                           </div>
 
                           <div className="flex flex-wrap gap-2">
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              className="h-10 flex-1"
-                              data-testid={`member-save-${member.user_id}`}
-                              disabled={!dirty || submittingByUserId[member.user_id] === true}
-                              onClick={() => void handleSaveMember(member)}
-                            >
-                              {submittingByUserId[member.user_id] ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                <><Save className="h-3.5 w-3.5 mr-1" /> Salvar</>
-                              )}
-                            </Button>
+                            <FloatingSave dirty={dirty} saving={submittingByUserId[member.user_id] === true} onSave={() => handleSaveMember(member)} />
                             <Button
                               size="sm"
                               variant="ghost"
@@ -600,19 +588,7 @@ export default function AdminMembersPage({ embedded = false }: AdminMembersPageP
                         </td>
                         <td className="py-3 text-right">
                           <div className="inline-flex items-center gap-2">
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              data-testid={`member-save-${member.user_id}`}
-                              disabled={!dirty || submittingByUserId[member.user_id] === true}
-                              onClick={() => void handleSaveMember(member)}
-                            >
-                              {submittingByUserId[member.user_id] ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : (
-                                <><Save className="h-3.5 w-3.5 mr-1" /> Salvar</>
-                              )}
-                            </Button>
+
                             <Button
                               size="sm"
                               variant="ghost"

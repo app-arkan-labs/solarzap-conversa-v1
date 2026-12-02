@@ -146,20 +146,6 @@ export function AutomationProvider({ children }: { children: ReactNode }) {
           setSavedSettings(resolved);
           setPendingSettings(resolved);
         }
-        writeScopedStorage(storageKey, resolved);
-
-        if (!data?.settings) {
-          const { error: upsertError } = await supabase
-            .from('automation_settings')
-            .upsert({
-              org_id: orgId,
-              settings: resolved,
-              updated_by: user?.id || null,
-            }, { onConflict: 'org_id' });
-          if (upsertError) {
-            console.warn('[AutomationContext] bootstrap_upsert_failed', upsertError.message || upsertError);
-          }
-        }
       } catch (error) {
         console.warn('[AutomationContext] hydrate_failed', error);
         const fallback = localFallback || DEFAULT_SETTINGS;
@@ -167,7 +153,6 @@ export function AutomationProvider({ children }: { children: ReactNode }) {
           setSavedSettings(fallback);
           setPendingSettings(fallback);
         }
-        writeScopedStorage(storageKey, fallback);
       } finally {
         if (active) setIsHydrating(false);
       }
@@ -178,7 +163,7 @@ export function AutomationProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [orgId, storageKey, user?.id]);
+  }, [orgId, storageKey]);
 
   const hasChanges = useMemo(
     () => JSON.stringify(savedSettings) !== JSON.stringify(pendingSettings),

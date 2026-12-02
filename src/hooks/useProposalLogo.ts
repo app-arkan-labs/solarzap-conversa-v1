@@ -178,15 +178,15 @@ export function useProposalLogo() {
 
   // ── Upload logo file ──
   const uploadLogo = useCallback(async (file: File) => {
-    if (!orgIdRef.current || !user) return;
+    if (!orgIdRef.current || !user) return false;
 
     if (!ACCEPTED_TYPES.includes(file.type)) {
       toast({ title: 'Formato inválido', description: 'Use PNG, JPG, WebP ou SVG.', variant: 'destructive' });
-      return;
+      return false;
     }
     if (file.size > MAX_SIZE_BYTES) {
       toast({ title: 'Arquivo muito grande', description: 'A logo deve ter no máximo 2 MB.', variant: 'destructive' });
-      return;
+      return false;
     }
 
     setLoading(true);
@@ -222,9 +222,11 @@ export function useProposalLogo() {
       dispatchLogoSync({ orgId: orgIdRef.current, logoUrl: publicUrl });
 
       toast({ title: 'Logo salva', description: 'A logo será usada nas próximas propostas.' });
+      return true;
     } catch (err) {
       console.error('Failed to upload proposal logo:', err);
       toast({ title: 'Erro ao enviar logo', variant: 'destructive' });
+      return false;
     } finally {
       setLoading(false);
     }
@@ -232,7 +234,7 @@ export function useProposalLogo() {
 
   // ── Remove logo ──
   const removeLogo = useCallback(async () => {
-    if (!orgIdRef.current) return;
+    if (!orgIdRef.current) return false;
     setLoading(true);
     try {
       // Remove all logo files for this org
@@ -249,20 +251,23 @@ export function useProposalLogo() {
       }
 
       // Clear DB
-      await supabase
+      const { error } = await supabase
         .from('company_profile')
         .upsert(
           { org_id: orgIdRef.current, proposal_logo_url: null, updated_at: new Date().toISOString() },
           { onConflict: 'org_id' },
         );
+      if (error) throw error;
 
       setLogoUrl(null);
   setCustomLogoDataUrl(null);
   dispatchLogoSync({ orgId: orgIdRef.current, logoUrl: null });
       toast({ title: 'Logo removida', description: 'As próximas propostas usarão a logo padrão SolarZap.' });
+      return true;
     } catch (err) {
       console.error('Failed to remove proposal logo:', err);
       toast({ title: 'Erro ao remover logo', variant: 'destructive' });
+      return false;
     } finally {
       setLoading(false);
     }

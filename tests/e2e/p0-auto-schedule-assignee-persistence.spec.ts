@@ -202,7 +202,7 @@ test('Política auto-agendamento persiste Atribuir para ligação e visita', asy
   await page.getByTestId('auto-schedule-visit-assign-trigger').click();
   await page.getByTestId(`auto-schedule-visit-assign-option-${state.ownerUserId}`).click();
 
-  await page.getByTestId('auto-schedule-controls-save').click();
+  await page.getByTestId('save-control').click();
 
   await expect
     .poll(

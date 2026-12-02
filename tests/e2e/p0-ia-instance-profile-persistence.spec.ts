@@ -183,7 +183,7 @@ test('IA por instância: salva nome e prompt personalizados sem sobrescrever glo
 
   const nameInput = page.getByTestId(`ai-instance-assistant-name-input-${state.instanceName}`);
   await nameInput.fill(assistantName);
-  await page.getByTestId(`ai-instance-assistant-name-save-${state.instanceName}`).click();
+  await page.getByTestId('save-control').click();
 
   await expect
     .poll(

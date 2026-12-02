@@ -1,3 +1,4 @@
+import { SaveControl } from "@/components/ui/floating-save";
 import { useState, useEffect } from 'react';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
@@ -39,12 +40,7 @@ export function DealCommentsSheet(props: DealCommentsSheetProps) {
             onChange={(e) => setLocalNotes(e.target.value)}
             placeholder="Adicione notas sobre a negociação..."
           />
-          <Button
-            onClick={() => props.onSaveNotes(props.dealId, localNotes)}
-            disabled={props.isSaving || !hasChanges}
-          >
-            Salvar Nota
-          </Button>
+          <SaveControl onSave={() => props.onSaveNotes(props.dealId, localNotes)} />
         </div>
       </SheetContent>
     </Sheet>

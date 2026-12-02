@@ -1,3 +1,4 @@
+import { FloatingSave } from "@/components/ui/floating-save";
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/lib/supabase';
@@ -26,6 +27,14 @@ export function ConfiguracoesContaView() {
     const [currentPassword, setCurrentPassword] = useState('');
     const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
     const avatarInputRef = useRef<HTMLInputElement>(null);
+    const [avatarDraft, setAvatarDraft] = useState<File | null>(null);
+    const [themeDraft, setThemeDraft] = useState<string | null>(null);
+    const [savingAll, setSavingAll] = useState(false);
+    const profileDirty = !!user && profileName.trim() !== getAuthUserDisplayName(user).trim();
+    const passwordDirty = !!(currentPassword || newPassword || confirmPassword);
+    const themeDirty = !!themeDraft && themeDraft !== theme;
+    const pending = profileDirty || passwordDirty || themeDirty || !!avatarDraft;
+
 
     useEffect(() => {
         if (user) {
@@ -35,9 +44,8 @@ export function ConfiguracoesContaView() {
         }
     }, [user]);
 
-    const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (!file || !user) return;
+    const handleAvatarUpload = async (file: File) => {
+        if (!user) return;
 
         const validTypes = ['image/png', 'image/jpeg', 'image/webp'];
         if (!validTypes.includes(file.type)) {
@@ -69,6 +77,7 @@ export function ConfiguracoesContaView() {
 
             setAvatarUrl(publicUrl);
             await supabase.auth.refreshSession();
+            setAvatarDraft(null);
             toast({ title: 'Foto atualizada', description: 'Sua foto de perfil foi salva.' });
         } catch (err: any) {
             console.error('Avatar upload error:', err);
@@ -79,8 +88,7 @@ export function ConfiguracoesContaView() {
         }
     };
 
-    const handleUpdateProfile = async (e: React.FormEvent) => {
-        e.preventDefault();
+    const handleUpdateProfile = async () => {
         if (!user) {
             toast({ title: 'Erro', description: 'Usuário não autenticado.', variant: 'destructive' });
             return;
@@ -121,8 +129,7 @@ export function ConfiguracoesContaView() {
         }
     };
 
-    const handleUpdatePassword = async (e: React.FormEvent) => {
-        e.preventDefault();
+    const handleUpdatePassword = async () => {
         if (!currentPassword) {
             toast({ title: 'Senha atual obrigatória', description: 'Informe a senha atual para confirmar a alteração.', variant: 'destructive' });
             return;
@@ -164,6 +171,21 @@ export function ConfiguracoesContaView() {
         }
     };
 
+    const saveAccount = async () => {
+        setSavingAll(true);
+        try {
+            if (profileDirty) await handleUpdateProfile();
+            if (avatarDraft) await handleAvatarUpload(avatarDraft);
+            if (passwordDirty) await handleUpdatePassword();
+            if (themeDirty && themeDraft) {
+                setTheme(themeDraft);
+                setThemeDraft(null);
+            }
+        } finally {
+            setSavingAll(false);
+        }
+    };
+
     const handleSignOut = async () => {
         await signOut();
         navigate('/login');
@@ -188,7 +210,7 @@ export function ConfiguracoesContaView() {
                             </CardDescription>
                         </CardHeader>
                         <CardContent>
-                            <form id="profile-form" onSubmit={handleUpdateProfile} className="space-y-6">
+                            <form id="profile-form" onSubmit={(event) => event.preventDefault()} className="space-y-6">
                                 <div className="rounded-xl border border-border/70 bg-muted/20 p-4">
                                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                                         <button
@@ -227,7 +249,7 @@ export function ConfiguracoesContaView() {
                                         type="file"
                                         accept="image/png,image/jpeg,image/webp"
                                         className="hidden"
-                                        onChange={handleAvatarUpload}
+                                        onChange={(event) => setAvatarDraft(event.target.files?.[0] ?? null)}
                                     />
                                 </div>
                                 <p className="text-xs text-muted-foreground">Clique na foto para alterar seu avatar.</p>
@@ -259,12 +281,7 @@ export function ConfiguracoesContaView() {
                                 </div>
                             </form>
                         </CardContent>
-                        <CardFooter>
-                            <Button type="submit" form="profile-form" disabled={isLoading} className="w-full sm:w-auto">
-                                {isLoading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
-                                Salvar Alterações
-                            </Button>
-                        </CardFooter>
+
                     </Card>
 
                     <Card>
@@ -273,7 +290,7 @@ export function ConfiguracoesContaView() {
                             <CardDescription>Altere a sua senha de acesso.</CardDescription>
                         </CardHeader>
                         <CardContent>
-                            <form id="password-form" onSubmit={handleUpdatePassword} className="space-y-4">
+                            <form id="password-form" onSubmit={(event) => event.preventDefault()} className="space-y-4">
                                 <div className="space-y-2">
                                     <Label htmlFor="currentPassword">Senha Atual</Label>
                                     <Input
@@ -309,12 +326,7 @@ export function ConfiguracoesContaView() {
                                 </div>
                             </form>
                         </CardContent>
-                        <CardFooter>
-                            <Button type="submit" form="password-form" disabled={isLoading || !currentPassword || !newPassword || !confirmPassword} className="w-full sm:w-auto" variant="outline">
-                                {isLoading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
-                                Atualizar Senha
-                            </Button>
-                        </CardFooter>
+
                     </Card>
 
                     <Card>
@@ -325,8 +337,8 @@ export function ConfiguracoesContaView() {
                         <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center">
                             <Button
                                 type="button"
-                                variant={theme === 'light' ? 'default' : 'outline'}
-                                onClick={() => setTheme('light')}
+                                variant={(themeDraft ?? theme) === 'light' ? 'default' : 'outline'}
+                                onClick={() => setThemeDraft('light')}
                                 className="flex-1 sm:flex-none"
                             >
                                 <Sun className="w-4 h-4 mr-2" />
@@ -334,8 +346,8 @@ export function ConfiguracoesContaView() {
                             </Button>
                             <Button
                                 type="button"
-                                variant={theme === 'dark' ? 'default' : 'outline'}
-                                onClick={() => setTheme('dark')}
+                                variant={(themeDraft ?? theme) === 'dark' ? 'default' : 'outline'}
+                                onClick={() => setThemeDraft('dark')}
                                 className="flex-1 sm:flex-none"
                             >
                                 <Moon className="w-4 h-4 mr-2" />
@@ -359,6 +371,7 @@ export function ConfiguracoesContaView() {
                     </Card>
                 </div>
             </div>
+            <FloatingSave dirty={pending} saving={savingAll || isLoading} onSave={saveAccount} />
         </div>
     );
 }

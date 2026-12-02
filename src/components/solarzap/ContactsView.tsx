@@ -1,3 +1,4 @@
+import { FloatingSave } from "@/components/ui/floating-save";
 import React, { useState, useEffect } from 'react';
 import { cn } from '@/lib/utils';
 import { Contact, PIPELINE_STAGES, PipelineStage, ClientType } from '@/types/solarzap';
@@ -835,14 +836,7 @@ export function ContactsView({
               </Button>
             )}
             {selectedContact && hasChanges && (
-              <Button onClick={handleSave} disabled={isSaving} size="sm" className="gap-2 shadow-sm h-10">
-                {isSaving ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Save className="w-4 h-4" />
-                )}
-                Salvar
-              </Button>
+              <FloatingSave dirty={hasChanges} saving={isSaving} onSave={handleSave} />
             )}
             {selectedContact && onDeleteLead && (
               <Button

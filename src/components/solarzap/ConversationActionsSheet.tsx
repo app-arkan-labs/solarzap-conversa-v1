@@ -1,3 +1,4 @@
+import { SaveControl } from "@/components/ui/floating-save";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { differenceInMinutes, format, isValid } from 'date-fns';
 import { Loader2 } from 'lucide-react';
@@ -777,9 +778,7 @@ export function ConversationActionsSheet({
             <Button type="button" variant="outline" onClick={handleCloseTextEditor}>
               Cancelar
             </Button>
-            <Button type="button" onClick={handleSaveTextEditor}>
-              Salvar
-            </Button>
+            <SaveControl onSave={handleSaveTextEditor} />
           </DialogFooter>
         </DialogContent>
       </Dialog>

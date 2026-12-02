@@ -1,3 +1,5 @@
+import { FloatingSave } from '@/components/ui/floating-save';
+import { useExplicitSave } from '@/hooks/useExplicitSave';
 import { useState, type MouseEvent } from 'react';
 import {
   AlertCircle,
@@ -56,6 +58,20 @@ export function InternalCrmIntegrationsView() {
     setInstanceAiEnabled,
     updateColor,
   } = useInternalCrmWhatsappInstances();
+  const aiDraft = useExplicitSave<Record<string, boolean>>(
+    Object.fromEntries(whatsappInstances.map(instance => [instance.id, !!instance.ai_enabled])),
+    async patch => {
+      for (const [id, enabled] of Object.entries(patch)) if (!await setInstanceAiEnabled(id, enabled)) return false;
+      return true;
+    }, 'internal-crm',
+  );
+  const colorDraft = useExplicitSave<Record<string, string | null>>(
+    Object.fromEntries(whatsappInstances.map(instance => [instance.id, instance.color ?? null])),
+    async patch => {
+      for (const [id, color] of Object.entries(patch)) if (!color || !await updateColor(id, color)) return false;
+      return true;
+    }, 'internal-crm',
+  );
 
   const handleCreateInstance = async () => {
     if (!newInstanceName.trim()) return;
@@ -109,13 +125,6 @@ export function InternalCrmIntegrationsView() {
 
     setDeleteDialogOpen(false);
     setInstanceToDelete(null);
-  };
-
-  const handleUpdateColor = async (instance: InternalCrmManagedWhatsappInstance, color: string) => {
-    const ok = await updateColor(instance.id, color);
-    if (ok) {
-      toast.success('Cor da instância atualizada.');
-    }
   };
 
   const showInitialLoading = instancesLoading && whatsappInstances.length === 0;
@@ -339,10 +348,10 @@ export function InternalCrmIntegrationsView() {
                       <div className="flex items-center gap-2 px-2 py-1" title="Ativar ou desativar IA para esta instância interna">
                         <span className="font-medium text-muted-foreground">IA</span>
                         <Switch
-                          checked={Boolean(instance.ai_enabled)}
+                          checked={aiDraft.value?.[instance.id] ?? Boolean(instance.ai_enabled)}
                           onCheckedChange={(checked) => {
                             if (canManageInstances) {
-                              void setInstanceAiEnabled(instance.id, checked);
+                              aiDraft.edit({ [instance.id]: checked });
                             }
                           }}
                           disabled={!canManageInstances || actionLoading === instance.id}
@@ -362,11 +371,12 @@ export function InternalCrmIntegrationsView() {
                             style={{ backgroundColor: color }}
                             onClick={() => {
                               if (canManageInstances) {
-                                void handleUpdateColor(instance, color);
+                                colorDraft.edit({ [instance.id]: color });
                               }
                             }}
                             disabled={!canManageInstances || actionLoading === instance.id}
                             title={color}
+                            aria-pressed={(colorDraft.value?.[instance.id] ?? instance.color) === color}
                           />
                         ))}
                       </div>
@@ -456,6 +466,8 @@ export function InternalCrmIntegrationsView() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <FloatingSave dirty={aiDraft.dirty} saving={aiDraft.saving} onSave={aiDraft.save} />
+      <FloatingSave dirty={colorDraft.dirty} saving={colorDraft.saving} onSave={colorDraft.save} />
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { SaveControl } from "@/components/ui/floating-save";
 ﻿import { useEffect, useState } from 'react';
 import { Calendar, Clock, MapPin } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -104,7 +105,7 @@ export function InternalCrmEventFeedbackModal(props: InternalCrmEventFeedbackMod
 
         <DialogFooter>
           <Button variant="outline" onClick={() => props.onOpenChange(false)} disabled={props.isSubmitting}>Cancelar</Button>
-          <Button onClick={() => void handleSave()} disabled={props.isSubmitting}>Salvar feedback</Button>
+          <SaveControl saving={props.isSubmitting} onSave={handleSave} />
         </DialogFooter>
       </DialogContent>
     </Dialog>

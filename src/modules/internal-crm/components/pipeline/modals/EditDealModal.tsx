@@ -1,3 +1,4 @@
+import { SaveControl } from "@/components/ui/floating-save";
 import { Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -592,10 +593,7 @@ export function EditDealModal(props: EditDealModalProps) {
           <Button variant="outline" onClick={() => props.onOpenChange(false)}>
             Cancelar
           </Button>
-          <Button onClick={props.onSave} disabled={props.isSaving}>
-            <Save className="mr-1.5 h-4 w-4" />
-            {isEditing ? 'Salvar alterações' : 'Salvar deal'}
-          </Button>
+          <SaveControl saving={props.isSaving} onSave={props.onSave} />
         </DialogFooter>
       </DialogContent>
     </Dialog>

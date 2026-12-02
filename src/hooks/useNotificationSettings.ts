@@ -132,12 +132,11 @@ export function useNotificationSettings() {
         return;
       }
 
-      const ensured = await ensureSettingsRow();
-      setSettings(ensured);
+      setSettings(null);
     } finally {
       setLoading(false);
     }
-  }, [ensureSettingsRow, orgId, user?.id]);
+  }, [orgId, user?.id]);
 
   useEffect(() => {
     fetchSettings().catch((error) => {
@@ -189,7 +188,9 @@ export function useNotificationSettings() {
   }, [ensureSettingsRow, orgId, settings?.org_id, user?.id]);
 
   return {
-    settings,
+    settings: settings?.org_id === orgId ? settings : orgId && user?.id
+      ? { ...DEFAULT_NOTIFICATION_SETTINGS, org_id: orgId, updated_by: null }
+      : null,
     loading,
     saving,
     refetch: fetchSettings,

@@ -1,3 +1,4 @@
+import { SaveControl } from "@/components/ui/floating-save";
 import React, { useEffect, useState } from 'react';
 import {
     Dialog,
@@ -243,9 +244,7 @@ export function EventFeedbackModal({
                     <Button variant="outline" onClick={onClose} disabled={isSaving}>
                         Cancelar
                     </Button>
-                    <Button onClick={handleSave} disabled={!outcome.trim() || isSaving}>
-                        Salvar e Arquivar
-                    </Button>
+                    <SaveControl disabled={!outcome.trim()} saving={isSaving} onSave={handleSave} />
                 </DialogFooter>
             </DialogContent>
         </Dialog>

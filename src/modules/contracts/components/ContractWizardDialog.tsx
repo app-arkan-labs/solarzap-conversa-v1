@@ -1,3 +1,4 @@
+import { SaveControl } from "@/components/ui/floating-save";
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import {
   Building2,
@@ -930,14 +931,7 @@ export function ContractWizardDialog({
                 </Button>
               ) : null}
               {showSaveDraftButton ? (
-                <Button type="button" variant="outline" onClick={handleSaveDraft} disabled={isBusy}>
-                  {isSavingDraft ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  ) : (
-                    <Save className="mr-2 h-4 w-4" />
-                  )}
-                  Salvar draft
-                </Button>
+                <SaveControl disabled={isBusy} label="Salvar rascunho" onSave={handleSaveDraft} />
               ) : null}
             </div>
           </div>

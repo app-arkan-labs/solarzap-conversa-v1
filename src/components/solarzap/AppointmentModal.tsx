@@ -1,3 +1,4 @@
+import { SaveControl } from "@/components/ui/floating-save";
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useForm, Controller } from 'react-hook-form';
 import {
@@ -166,7 +167,7 @@ export function AppointmentModal({
     );
     const responsibleOptionIds = useMemo(() => new Set(responsibleOptions.map(option => option.id)), [responsibleOptions]);
 
-    const { control, register, handleSubmit, reset, setValue, watch, getValues, formState: { errors, isSubmitting } } = useForm<FormData>({
+    const { control, register, handleSubmit, reset, setValue, watch, getValues, formState: { errors, isSubmitting, isDirty } } = useForm<FormData>({
         defaultValues: {
             type: initialType || 'chamada',
             duration: '30',
@@ -569,7 +570,7 @@ export function AppointmentModal({
                     <DialogTitle>{initialData ? 'Editar Agendamento' : 'Novo Agendamento'}</DialogTitle>
                 </DialogHeader>
 
-                <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 py-4">
+                <form onSubmit={event => event.preventDefault()} className="space-y-4 py-4">
                     {linkedTaskTitle ? (
                         <div className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2">
                             <p className="text-xs font-semibold text-primary">Vínculo operacional ativo</p>
@@ -742,7 +743,7 @@ export function AppointmentModal({
                         </div>
                         <div className="space-y-2">
                             <Label>Duração (min)</Label>
-                            <Select onValueChange={(val) => setValue('duration', val)} defaultValue={watch('duration')}>
+                            <Select onValueChange={(val) => setValue('duration', val, { shouldDirty: true })} defaultValue={watch('duration')}>
                                 <SelectTrigger>
                                     <SelectValue />
                                 </SelectTrigger>
@@ -790,9 +791,7 @@ export function AppointmentModal({
                         </div>
                         <div className="flex gap-2">
                             <Button type="button" variant="outline" onClick={onClose}>Cancelar</Button>
-                            <Button type="submit" disabled={isSubmitting}>
-                                {isSubmitting ? 'Salvando...' : (initialData ? 'Salvar Alterações' : 'Agendar')}
-                            </Button>
+                            {(!initialData || isDirty) && <SaveControl saving={isSubmitting} label={initialData ? "Salvar" : "Agendar"} onSave={handleSubmit(onSubmit)} />}
                         </div>
                     </DialogFooter>
                 </form>

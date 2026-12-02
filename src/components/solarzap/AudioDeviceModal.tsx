@@ -1,3 +1,4 @@
+import { SaveControl } from "@/components/ui/floating-save";
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Mic, Volume2, Check, RefreshCw } from 'lucide-react';
 import {
@@ -300,10 +301,7 @@ export function AudioDeviceModal({
           <Button variant="outline" onClick={handleClose}>
             Cancelar
           </Button>
-          <Button onClick={handleConfirm} disabled={isLoading || !!error}>
-            <Check className="w-4 h-4 mr-2" />
-            {mode === 'select' ? 'Confirmar e Gravar' : 'Salvar'}
-          </Button>
+          <SaveControl disabled={isLoading || !!error} label={mode === "select" ? "Confirmar e Gravar" : "Salvar"} onSave={handleConfirm} />
         </div>
       </DialogContent>
     </Dialog>

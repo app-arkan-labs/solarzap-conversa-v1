@@ -1,3 +1,4 @@
+import { SaveControl } from "@/components/ui/floating-save";
 /**
  * InternalCrmCampaignModal - admin broadcast flow for the internal CRM.
  * Keeps CRM recipient selection and upload recipients fully isolated.
@@ -592,9 +593,7 @@ export function InternalCrmCampaignModal({ isOpen, onClose, instances, onSubmit 
 
           {step === 5 && (
             <>
-              <Button type="button" variant="outline" disabled={isSubmitting} onClick={() => void handleSubmit(false)}>
-                {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Salvar rascunho'}
-              </Button>
+              <SaveControl saving={isSubmitting} label="Salvar rascunho" onSave={() => handleSubmit(false)} />
               <Button type="button" disabled={isSubmitting} onClick={() => void handleSubmit(true)}>
                 {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Salvar e iniciar disparo'}
               </Button>

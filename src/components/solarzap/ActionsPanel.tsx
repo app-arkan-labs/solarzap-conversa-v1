@@ -1,3 +1,4 @@
+import { FloatingSave } from "@/components/ui/floating-save";
 import React, { useState, useEffect, useMemo } from 'react';
 import { formatPhoneForDisplay } from '@/lib/phoneUtils';
 import { Phone, Video, Calendar, FileText, Home, Kanban, User, Zap, MapPin, Mail, X, Save, Loader2, MessageSquare } from 'lucide-react';
@@ -400,14 +401,7 @@ export function ActionsPanel({
         </div>
         <div className="flex items-center gap-2">
           {hasChanges && (
-            <Button onClick={handleSave} disabled={isSaving} size="sm" variant="default" className="gap-1 h-8">
-              {isSaving ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
-              ) : (
-                <Save className="w-3 h-3" />
-              )}
-              Salvar
-            </Button>
+            <FloatingSave dirty={hasChanges} saving={isSaving} onSave={handleSave} />
           )}
           <button
             onClick={onClose}

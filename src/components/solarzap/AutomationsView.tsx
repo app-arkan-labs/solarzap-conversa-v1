@@ -1,3 +1,4 @@
+import { FloatingSave } from "@/components/ui/floating-save";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -425,35 +426,7 @@ export function AutomationsView() {
                 </div>
             </ScrollArea>
 
-            {/* Floating Save/Cancel Buttons */}
-            {hasChanges && (
-                <div className="fixed bottom-6 right-6 z-50 animate-in slide-in-from-bottom-4 duration-300">
-                    <div className="flex items-center gap-3 bg-background/95 backdrop-blur-sm border rounded-xl shadow-lg p-3">
-                        <div className="text-sm text-muted-foreground mr-2">
-                            Alterações não salvas
-                        </div>
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={handleCancel}
-                            className="gap-2"
-                            disabled={isSaving || isHydrating}
-                        >
-                            <X className="w-4 h-4" />
-                            Cancelar
-                        </Button>
-                        <Button
-                            size="sm"
-                            onClick={() => { void handleSave(); }}
-                            className="gap-2 bg-primary hover:bg-primary/90"
-                            disabled={isSaving || isHydrating}
-                        >
-                            <Save className="w-4 h-4" />
-                            {isSaving ? 'Salvando...' : 'Salvar'}
-                        </Button>
-                    </div>
-                </div>
-            )}
+            <FloatingSave dirty={hasChanges} saving={isSaving} disabled={isHydrating} onSave={handleSave} onDiscard={handleCancel} />
         </>
     );
 }
