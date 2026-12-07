@@ -129,11 +129,11 @@ test.beforeAll(async () => {
   });
   if (onboardingErr) throw new Error(`Failed to create onboarding state: ${onboardingErr.message}`);
 
-  const { error: settingsErr } = await admin.from('ai_settings').insert({
+  const { error: settingsErr } = await admin.from('ai_settings').upsert({
     org_id: state.orgId,
     is_active: true,
     assistant_identity_name: 'Consultor Solar Global',
-  });
+  }, { onConflict: 'org_id' });
   if (settingsErr) throw new Error(`Failed to create ai settings: ${settingsErr.message}`);
 
   const { error: instanceErr } = await admin.from('whatsapp_instances').insert({

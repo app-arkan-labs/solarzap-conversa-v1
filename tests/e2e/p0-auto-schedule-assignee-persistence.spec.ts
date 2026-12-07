@@ -167,7 +167,7 @@ test.beforeAll(async () => {
   });
   if (onboardingErr) throw new Error(`Failed to create onboarding state: ${onboardingErr.message}`);
 
-  const { error: settingsErr } = await admin.from('ai_settings').insert({
+  const { error: settingsErr } = await admin.from('ai_settings').upsert({
     org_id: state.orgId,
     is_active: true,
     assistant_identity_name: 'IA Auto Assign',
@@ -175,7 +175,7 @@ test.beforeAll(async () => {
     auto_schedule_visit_enabled: true,
     auto_schedule_call_min_days: 0,
     auto_schedule_visit_min_days: 0,
-  });
+  }, { onConflict: 'org_id' });
   if (settingsErr) throw new Error(`Failed to create ai settings: ${settingsErr.message}`);
 });
 
