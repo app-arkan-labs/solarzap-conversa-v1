@@ -1306,18 +1306,17 @@ export function useProposalForm({ isOpen, onClose, contact, onGenerate }: UsePro
       const hydratedCoverImages = cachedCovers.length >= 3 ? cachedCovers : await prefetchCoverImages(segment, 3);
 
       // 1) Determine content: AI result or heuristic
-      let contextData: Record<string, unknown> | null = null;
-      let premiumContent: PremiumProposalContent;
-
-      if (aiContent) {
-        // Use AI content (user may have edited the headline)
-        premiumContent = { ...aiContent, headline: aiHeadline || aiContent.headline };
-        contextData = await fetchContext();
-      } else {
-        // Heuristic fallback
-        contextData = await fetchContext();
-        premiumContent = buildHeuristic(contextData);
-      }
+      const [contextData, company] = await Promise.all([
+        fetchContext(),
+        orgId ? supabase.from('company_profile')
+          .select('company_name, public_whatsapp')
+          .eq('org_id', orgId)
+          .maybeSingle() : null,
+      ]);
+      if (company?.error) throw new Error('Não foi possível consultar o WhatsApp em Minha Empresa.');
+      const premiumContent = aiContent
+        ? { ...aiContent, headline: aiHeadline || aiContent.headline }
+        : buildHeuristic(contextData);
 
       // 2) Update lead
       await updateLead({
@@ -1358,11 +1357,10 @@ export function useProposalForm({ isOpen, onClose, contact, onGenerate }: UsePro
         longitude: formData.longitude ?? contact.longitude,
       };
       const issuedAt = new Date();
-      const profile = contextData?.companyProfile as CompanyProfileContext | undefined;
       const html = await generateProposalHTML({
         issuedAt,
-        companyName: profile?.company_name || undefined,
-        commercialWhatsApp: profile?.public_whatsapp || undefined,
+        companyName: company?.data?.company_name || undefined,
+        commercialWhatsApp: company?.data?.public_whatsapp || undefined,
         contact: proposalContact,
         ...formData,
         descontoAvistaPercentual,

@@ -35,20 +35,24 @@
   }
   slider.addEventListener('input', updateProjection);
   updateProjection();
-  // Configure with the company's WhatsApp (country code + area code + number).
-  // Leave empty for WhatsApp's recipient picker; never use the customer's phone here.
-  const commercialWhatsApp = commercialWhatsapp || '';
+  const destination = /^\d{12,15}$/.test(commercialWhatsapp || '') ? commercialWhatsapp : '';
   const dialog=$('#approval-dialog'), form=$('#approval-form'), status=$('#send-status');
-  $('#approve')?.addEventListener('click',()=>{form.reset();status.textContent='A confirmação será preparada no WhatsApp para envio. Não substitui a assinatura do contrato.';dialog.showModal();});
+  $('#send-approval').disabled = !destination;
+  $('#approve')?.addEventListener('click',()=>{
+    form.reset();
+    status.textContent=destination
+      ? 'A confirmação será preparada no WhatsApp para envio. Não substitui a assinatura do contrato.'
+      : 'A empresa ainda não informou um WhatsApp para receber o aceite.';
+    dialog.showModal();
+  });
   $('#close-dialog').addEventListener('click',()=>dialog.close());
   dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close();});
   form.addEventListener('submit',e=>{
-    e.preventDefault(); const choice=new FormData(form).get('payment'); if(!choice)return;
+    e.preventDefault(); const choice=new FormData(form).get('payment'); if(!choice || !destination)return;
     const message=`Olá! Confirmo meu aceite comercial da proposta de energia solar ${proposalNumber || 'PROP-FE9AE459'}, no valor total de ${total || 'R$ 10.000,00'}. Forma de pagamento escolhida: ${choice}. Autorizo o prosseguimento para a formalização do contrato e execução do projeto, conforme as condições da proposta.`;
-    const destination=commercialWhatsApp.replace(/\D/g,'');
     const url=`https://wa.me/${destination}?text=${encodeURIComponent(message)}`;
     window.open(url,'_blank','noopener,noreferrer');
-    status.textContent=destination?'Confirme o envio no WhatsApp para concluir.':'Selecione o contato da equipe comercial no WhatsApp e confirme o envio.';
+    status.textContent='Confirme o envio no WhatsApp para concluir.';
   });
   document.querySelectorAll('#print,[data-print]').forEach(b=>b.addEventListener('click',()=>window.print()));
   let previousYear;

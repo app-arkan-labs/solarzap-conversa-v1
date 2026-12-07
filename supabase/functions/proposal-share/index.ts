@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { resolveRequestCors } from "../_shared/cors.ts";
+import { normalizePhoneE164 } from "../_shared/attributionWebhook.ts";
 
 const base64urlToBytes = (value: string): Uint8Array => {
   const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
@@ -110,7 +111,7 @@ Deno.serve(async (req) => {
     const admin = createClient(supabaseUrl, supabaseServiceRole);
     const { data: versionRow, error: versionErr } = await admin
       .from("proposal_versions")
-      .select("id, proposta_id, lead_id, user_id, premium_payload")
+      .select("id, proposta_id, lead_id, user_id, org_id, premium_payload")
       .eq("id", verified.pv)
       .maybeSingle();
     if (versionErr || !versionRow?.id) {
@@ -149,6 +150,16 @@ Deno.serve(async (req) => {
         });
       }
       html = await file.text();
+      const emptyRecipient = /^(<!doctype html>\s*<html\b[^>]*\bdata-commercial-whatsapp)=""/i;
+      if (versionRow.org_id && emptyRecipient.test(html)) {
+        const { data: company } = await admin
+          .from("company_profile")
+          .select("public_whatsapp")
+          .eq("org_id", versionRow.org_id)
+          .maybeSingle();
+        const recipient = normalizePhoneE164(company?.public_whatsapp);
+        if (recipient) html = html.replace(emptyRecipient, `$1="${recipient}"`);
+      }
     }
 
     // Track opening (best-effort).
