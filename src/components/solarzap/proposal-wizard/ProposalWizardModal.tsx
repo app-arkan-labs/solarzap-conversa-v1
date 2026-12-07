@@ -94,7 +94,7 @@ export function ProposalWizardModal({ isOpen, onClose, contact, onGenerate }: Pr
       if (!open && !form.isLoading) onClose();
     }}>
       <DialogContent className={cn(
-        'max-h-[90dvh] max-w-3xl grid-cols-1 overflow-hidden p-0',
+        'max-h-[90dvh] max-w-3xl grid-cols-1 grid-rows-[minmax(0,1fr)] overflow-clip p-0',
         form.isLoading && '[&>button]:hidden',
       )}>
         {form.isLoading && (
