@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { useProposalForm, type ProposalData } from '@/hooks/useProposalForm';
+import { cn } from '@/lib/utils';
 import { WizardProgressBar } from './WizardProgressBar';
 import { StepClientType } from './steps/StepClientType';
 import { StepEquipment } from './steps/StepEquipment';
@@ -89,26 +90,36 @@ export function ProposalWizardModal({ isOpen, onClose, contact, onGenerate }: Pr
   if (!isOpen || !contact) return null;
 
   return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-xl">
-            <FileText className="h-5 w-5 text-primary" />
-            Gerador de Proposta
-          </DialogTitle>
-          <p className="text-sm text-muted-foreground">
-            Fluxo guiado para gerar proposta personalizada para <strong>{contact.name}</strong>.
-          </p>
-        </DialogHeader>
-
+    <Dialog open={isOpen} onOpenChange={(open) => {
+      if (!open && !form.isLoading) onClose();
+    }}>
+      <DialogContent className={cn(
+        'max-h-[90dvh] max-w-3xl grid-cols-1 overflow-hidden p-0',
+        form.isLoading && '[&>button]:hidden',
+      )}>
         {form.isLoading && (
-          <div className="fixed inset-0 z-[60] flex flex-col items-center justify-center bg-background/80 backdrop-blur-sm">
-            <Loader2 className="mb-4 h-12 w-12 animate-spin text-primary" />
+          <div role="status" className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-background/90 backdrop-blur-sm">
+            <Loader2 aria-hidden="true" className="mb-4 h-12 w-12 animate-spin text-primary motion-reduce:animate-none" />
             <p className="text-lg font-semibold">Gerando proposta...</p>
           </div>
         )}
 
-        <form onSubmit={form.handleGenerate} className="space-y-5">
+        <form
+          onSubmit={form.handleGenerate}
+          aria-busy={form.isLoading}
+          ref={(element) => { if (element) element.inert = form.isLoading; }}
+          className="min-h-0 space-y-5 overflow-y-auto p-6"
+        >
+          <DialogHeader className="pr-8">
+            <DialogTitle className="flex items-center gap-2 text-xl">
+              <FileText className="h-5 w-5 text-primary" />
+              Gerador de Proposta
+            </DialogTitle>
+            <p className="text-sm text-muted-foreground">
+              Fluxo guiado para gerar proposta personalizada para <strong>{contact.name}</strong>.
+            </p>
+          </DialogHeader>
+
           <WizardProgressBar currentStep={currentStep} />
 
           <div className="flex items-center gap-3 rounded-lg bg-muted p-3">

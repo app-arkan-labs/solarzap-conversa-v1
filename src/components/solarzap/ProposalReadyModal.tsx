@@ -184,7 +184,7 @@ export function ProposalReadyModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-h-[calc(100dvh-1.5rem)] max-w-md grid-cols-1">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-lg text-green-600">
             <CheckCircle className="w-6 h-6" />
@@ -197,7 +197,7 @@ export function ProposalReadyModal({
             <div className="w-12 h-12 rounded-full bg-green-500 flex items-center justify-center flex-shrink-0">
               <CheckCircle className="w-6 h-6 text-white" />
             </div>
-            <div>
+            <div className="min-w-0 [overflow-wrap:anywhere]">
               <p className="font-semibold text-foreground">
                 A proposta de {contactName} está pronta!
               </p>
@@ -210,14 +210,14 @@ export function ProposalReadyModal({
           {sellerScriptData && (
             <div className="flex items-center gap-3 p-4 bg-blue-50 dark:bg-blue-950/50 rounded-lg border border-blue-200 dark:border-blue-800">
               <Download className="w-5 h-5 text-blue-600 flex-shrink-0" />
-              <div className="flex-1">
+              <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                 <p className="text-sm font-medium text-foreground">Roteiro do Vendedor</p>
                 <p className="text-xs text-muted-foreground">PDF interno com argumentos, objeções e dicas de fechamento</p>
               </div>
               <Button
                 size="sm"
                 variant="outline"
-                className="gap-1.5"
+                className="shrink-0 gap-1.5"
                 data-testid="download-seller-script"
                 onClick={handleDownloadSellerScript}
                 disabled={isDownloading}
@@ -255,13 +255,13 @@ export function ProposalReadyModal({
             <div className="flex items-center gap-3 p-4 bg-indigo-50 dark:bg-indigo-950/50 rounded-lg border border-indigo-200 dark:border-indigo-800">
               <Link2 className="w-5 h-5 text-indigo-600 flex-shrink-0" />
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-foreground">Link de Compartilhamento</p>
+                <p className="text-sm font-medium text-foreground [overflow-wrap:anywhere]">Link de Compartilhamento</p>
                 <p className="text-xs text-muted-foreground truncate">{shareUrl}</p>
               </div>
               <Button
                 size="sm"
                 variant="outline"
-                className="gap-1.5"
+                className="shrink-0 gap-1.5"
                 onClick={handleCopyShareLink}
               >
                 {linkCopied ? <Check className="w-4 h-4 text-green-500" /> : <Link2 className="w-4 h-4" />}
