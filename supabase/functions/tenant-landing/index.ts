@@ -252,7 +252,11 @@ async function bridge(req: Request) {
   if (key.length < 32 || a.reduce((diff, byte, i) => diff | (byte ^ b[i]), 0)) throw new ClientError('Acesso negado.', 401);
   const input = await body(req);
   if (input.action === 'orgs') {
-    return json({ orgs: unwrap(await db.from('organizations').select('id,name').order('name')) });
+    const [orgs, linked] = await Promise.all([
+      db.from('organizations').select('id,name').order('name').then(unwrap),
+      db.from(links).select('slug,org_id').then(unwrap),
+    ]);
+    return json({ orgs, links: linked });
   }
   const slug = str(input.slug, 64).toLowerCase();
   if (!validSlug(slug)) throw new ClientError('Endereço inválido.');
@@ -275,7 +279,13 @@ async function bridge(req: Request) {
   const current = unwrap(await db.from(links).select('org_id').eq('slug', slug).maybeSingle());
   if (current && current.org_id !== org) throw new ClientError('Este site já está ligado a outra empresa.', 409);
   if (!current) unwrap(await db.from(links).insert({ slug, org_id: org }));
-  return json({ connected: true, org: company });
+  const test = await db.rpc('test_tenant_landing_link', { p_org: org, p_slug: slug, p_user: members[0].user_id });
+  if (test.error || test.data !== true) {
+    if (test.error) console.error('tenant-landing link test', test.error.message);
+    if (!current) unwrap(await db.from(links).delete().eq('slug', slug));
+    throw new ClientError('O contato de teste não chegou à empresa. O site continua em demonstração.', 409);
+  }
+  return json({ connected: true, org: company, agenda: displayBooking(await schedulePolicies(org)).enabled.length > 0 });
 }
 
 async function siteConfig(org: string | undefined) {
