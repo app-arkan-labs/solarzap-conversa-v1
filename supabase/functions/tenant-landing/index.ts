@@ -15,6 +15,7 @@ const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SE
 const domain = 'solarzap.com.br';
 const pages = 'tenant_landing_pages';
 const intakes = 'tenant_landing_intakes';
+const links = 'tenant_landing_links';
 const assetBucket = 'landing-assets';
 const slugPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const reserved = new Set('www api app admin adm crm mail solarzap autodiscover autoconfig cpanel webmail ftp ns1 ns2'.split(' '));
@@ -223,6 +224,9 @@ async function admin(req: Request) {
 
   if (!draft.slug || !company.name?.trim()) throw new ClientError('Informe o subdomínio e o nome da empresa.');
   html(company, images, policy, true);
+  if (unwrap(await db.from(links).select('slug').eq('slug', draft.slug).maybeSingle())) {
+    throw new ClientError('Este subdomínio já está em uso.', 409);
+  }
   const url = `https://${draft.slug}.${domain}`;
   const probe = await fetch(url + '/.well-known/solarzap-landing', {
     redirect: 'error', signal: AbortSignal.timeout(6000),
@@ -236,6 +240,52 @@ async function admin(req: Request) {
   if (publish.error?.code === '23505') throw new ClientError('Este subdomínio já está em uso.', 409);
   unwrap(publish);
   return json({ url });
+}
+
+// Entrada do ARKANO: liga um site hospedado lá a uma empresa daqui. Só com a chave compartilhada.
+async function bridge(req: Request) {
+  const key = Deno.env.get('ARKANO_BRIDGE_KEY') || '';
+  const sent = req.headers.get('x-arkano-key') || '';
+  const digest = async (value: string) =>
+    new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));
+  const [a, b] = await Promise.all([digest(key), digest(sent)]);
+  if (key.length < 32 || a.reduce((diff, byte, i) => diff | (byte ^ b[i]), 0)) throw new ClientError('Acesso negado.', 401);
+  const input = await body(req);
+  if (input.action === 'orgs') {
+    return json({ orgs: unwrap(await db.from('organizations').select('id,name').order('name')) });
+  }
+  const slug = str(input.slug, 64).toLowerCase();
+  if (!validSlug(slug)) throw new ClientError('Endereço inválido.');
+  if (input.action === 'disconnect') {
+    unwrap(await db.from(links).delete().eq('slug', slug));
+    return json({ connected: false });
+  }
+  if (input.action !== 'connect') throw new ClientError('Ação inválida.');
+  const org = str(input.orgId, 37);
+  if (!uuid.test(org)) throw new ClientError('Empresa inválida.');
+  const [company, page, members] = await Promise.all([
+    db.from('organizations').select('id,name').eq('id', org).maybeSingle().then(unwrap),
+    db.from(pages).select('org_id').eq('published_slug', slug).maybeSingle().then(unwrap),
+    db.from('organization_members').select('user_id').eq('org_id', org).in('role', ['owner', 'admin']).limit(1).then(unwrap),
+  ]);
+  if (!company) throw new ClientError('Empresa não encontrada no SolarZap.', 404);
+  if (page) throw new ClientError('Este endereço já é de uma página publicada no SolarZap.', 409);
+  if (!members?.length) throw new ClientError('A empresa ainda não tem um administrador no SolarZap.', 409);
+  // Trocar de empresa exige desconectar antes: um site nunca muda de dono por engano.
+  const current = unwrap(await db.from(links).select('org_id').eq('slug', slug).maybeSingle());
+  if (current && current.org_id !== org) throw new ClientError('Este site já está ligado a outra empresa.', 409);
+  if (!current) unwrap(await db.from(links).insert({ slug, org_id: org }));
+  return json({ connected: true, org: company });
+}
+
+async function siteConfig(org: string | undefined) {
+  if (!org) return json({ connected: false });
+  const [policy, profile] = await Promise.all([
+    schedulePolicies(org),
+    db.from('company_profile').select('technical_visit_is_free,technical_visit_fee_notes').eq('org_id', org).maybeSingle().then(unwrap),
+  ]);
+  return json({ connected: true, booking: displayBooking(policy),
+    freeVisit: profile?.technical_visit_is_free, visitPolicy: profile?.technical_visit_fee_notes });
 }
 
 async function consumeLimit(org: string) {
@@ -338,6 +388,7 @@ async function handle(req: Request) {
   const url = new URL(req.url);
   const route = url.pathname.split('/tenant-landing')[1]?.replace(/\/$/, '') ?? '';
   if (!route && req.method === 'POST') return admin(req);
+  if (route === '/bridge' && req.method === 'POST') return bridge(req);
   if (!route.startsWith('/public')) throw new ClientError('Rota indisponível.', 404);
   const host = req.headers.get('x-solarzap-landing-host')?.toLowerCase() || '';
   const slug = host.endsWith('.' + domain) ? host.slice(0, -domain.length - 1) : '';
@@ -345,9 +396,9 @@ async function handle(req: Request) {
   if (route === '/public/probe' && req.method === 'GET') return new Response(host, { headers });
   const page = unwrap(await db.from(pages).select('org_id,published_company,published_draft')
     .eq('published_slug', slug).maybeSingle());
-  if (!page) throw new ClientError('Página indisponível.', 404);
-  const org = page.org_id;
-  if (route === '/public' && ['GET', 'HEAD'].includes(req.method)) {
+  const link = page ? null : unwrap(await db.from(links).select('org_id').eq('slug', slug).maybeSingle());
+  const org = page?.org_id ?? link?.org_id;
+  if (page && route === '/public' && ['GET', 'HEAD'].includes(req.method)) {
     const [policy, images] = await Promise.all([schedulePolicies(org), imageUrls(page.published_draft)]);
     return new Response(req.method === 'HEAD' ? null : html(page.published_company, images, policy, true), {
       headers: {
@@ -358,12 +409,16 @@ async function handle(req: Request) {
       },
     });
   }
+  if (!org && route !== '/public/availability') throw new ClientError('Página indisponível.', 404);
   if (req.method !== 'POST' || !['/public/lead', '/public/availability', '/public/booking'].includes(route)) {
     throw new ClientError('Rota indisponível.', 404);
   }
   const origin = req.headers.get('origin');
   if (origin && origin !== `https://${host}`) throw new ClientError('Origem inválida.', 403);
   const input = await body(req);
+  // O site do ARKANO pergunta aqui se já foi ligado a uma empresa e quais dias ela atende.
+  if (route === '/public/availability' && input.config === true) return siteConfig(org);
+  if (!org) throw new ClientError('Página indisponível.', 404);
   return route === '/public/lead' ? capture(org, slug, input) : booking(org, slug, route.slice(8), input);
 }
 
