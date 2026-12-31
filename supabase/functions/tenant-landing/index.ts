@@ -1,4 +1,5 @@
 ﻿import { createClient } from 'npm:@supabase/supabase-js@2';
+import { applyLeadAttribution } from '../_shared/trackingAttribution.ts';
 import { DOMParser } from 'npm:linkedom@0.18.12';
 import { getThemeById } from '../_shared/proposalColorThemes.ts';
 import {
@@ -258,6 +259,20 @@ async function bridge(req: Request) {
     ]);
     return json({ orgs, links: linked });
   }
+  // Leitura comercial de uma empresa para a agência: sem nome, telefone nem conversa.
+  if (input.action === 'commercial') {
+    const org = str(input.orgId, 37);
+    const since = Date.parse(str(input.since, 40));
+    const after = Number(input.after ?? 0);
+    if (!uuid.test(org) || !Number.isFinite(since) || !Number.isSafeInteger(after) || after < 0) throw new ClientError('Consulta inválida.');
+    const [company, leads] = await Promise.all([
+      db.from('organizations').select('id,name').eq('id', org).maybeSingle().then(unwrap),
+      db.rpc('arkano_agency_feed', { p_org: org, p_since: new Date(since).toISOString(), p_after: after, p_limit: 500 }).then(unwrap),
+    ]);
+    if (!company) throw new ClientError('Empresa não encontrada no SolarZap.', 404);
+    const rows = leads as { id: number }[];
+    return json({ org: company, leads: rows, next: rows.length === 500 ? rows[499].id : null });
+  }
   const slug = str(input.slug, 64).toLowerCase();
   if (!validSlug(slug)) throw new ClientError('Endereço inválido.');
   if (input.action === 'disconnect') {
@@ -332,6 +347,15 @@ async function capture(org: string, slug: string, input: Record<string, unknown>
     p_details: { type, bill, billRange, roof, timing, location, name, phone: `+55${phone}`, utm },
   }));
   if (!leadId) throw new ClientError('Página indisponível.', 404);
+  // O link marcado do anúncio vira atribuição do lead; falhar aqui nunca perde o contato.
+  if (Object.values(utm).some(Boolean)) {
+    try {
+      const intake = unwrap(await db.from(intakes).select('lead_id').eq('org_id', org).eq('token', token).maybeSingle());
+      if (intake) await applyLeadAttribution(db, { ...utm, orgId: org, leadId: Number(intake.lead_id), user_phone: `+55${phone}` });
+    } catch (error) {
+      console.warn('tenant-landing attribution', error instanceof Error ? error.message : 'failed');
+    }
+  }
   return json({ leadId });
 }
 

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyLeadAttribution,
   buildTouchpointFingerprint,
   extractCtwaFromWhatsAppMessage,
   inferChannel,
   matchTriggerRule,
+  shouldKeepAttribution,
   shouldOverwriteChannel,
   type TriggerRule,
 } from '../../supabase/functions/_shared/trackingAttribution.ts';
@@ -120,6 +122,39 @@ describe('tracking attribution helpers', () => {
 
     expect(a).toBe(b);
     expect(a).not.toBe(c);
+  });
+
+  it('registra o anúncio do WhatsApp mesmo quando só vem o id', async () => {
+    const base = { orgId: 'org', leadId: 1 };
+    const ctwa = { ctwa_source_url: null, ctwa_source_type: 'ad', ctwa_source_id: '120211', ctwa_headline: null, ctwa_body: null, ctwa_clid: null };
+    expect(inferChannel({ ...base, ctwa }, null)).toEqual({ inferred_channel: 'facebook_ads', attribution_method: 'ctwa' });
+    const empty = await buildTouchpointFingerprint(base);
+    expect(await buildTouchpointFingerprint({ ...base, ctwa })).not.toBe(empty);
+    expect(await buildTouchpointFingerprint({ ...base, ctwa: { ...ctwa, ctwa_source_id: null, ctwa_headline: 'x' } })).toBe(empty);
+  });
+
+  it('mensagem comum não apaga a origem provada; prova nova substitui', async () => {
+    const base = { orgId: 'org', leadId: 1, messageText: 'oi', user_agent: 'webhook' };
+    const rule: TriggerRule = { id: 'r', trigger_text: 'oi', match_type: 'exact', inferred_channel: 'google_ads' };
+    const ad = { attribution_method: 'ctwa', ctwa_source_id: '120211' };
+    expect(shouldKeepAttribution(base, null, null)).toBe(false);
+    expect(shouldKeepAttribution(base, null, ad)).toBe(true);
+    expect(shouldKeepAttribution(base, rule, ad)).toBe(true);
+    expect(shouldKeepAttribution(base, rule, { attribution_method: 'trigger_message' })).toBe(false);
+    expect(shouldKeepAttribution({ ...base, utm_content: '120999' }, null, ad)).toBe(false);
+
+    const writes: Record<string, any[]> = {};
+    const row = { id: 'a1', channel_is_inferred: true, ...ad };
+    const db = { from: (table: string) => {
+      const q: any = { data: table === 'leads' ? { id: 1, canal: 'facebook_ads' } : table === 'lead_attribution' ? row : table === 'ad_trigger_messages' ? [] : null, error: null };
+      for (const m of ['select', 'eq', 'order']) q[m] = () => q;
+      for (const m of ['maybeSingle', 'single']) q[m] = async () => q;
+      for (const m of ['upsert', 'insert', 'update']) q[m] = (v: any) => { (writes[table] ??= []).push(v); return q; };
+      return q;
+    } };
+    expect((await applyLeadAttribution(db, base)).attribution_id).toBe('a1');
+    expect(Object.keys(writes.lead_attribution[0]).sort()).toEqual(['last_touch_at', 'lead_id', 'org_id']);
+    expect(writes.leads).toBeUndefined();
   });
 });
 

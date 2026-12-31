@@ -124,7 +124,29 @@ function inferCtwaChannel(ctwa: CtwaData | null | undefined): string | null {
   if (!sourceCombined.trim()) return null
   if (sourceCombined.includes('instagram') || sourceCombined.includes('ig')) return 'instagram'
   if (sourceCombined.includes('facebook') || sourceCombined.includes('fb')) return 'facebook_ads'
+  // Clique em anúncio que veio só com o id: anúncio de clique para o WhatsApp é sempre da Meta.
+  if (sourceType === 'ad' && sourceId) return 'facebook_ads'
   return null
+}
+
+const ORIGIN_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term',
+  'gclid', 'gbraid', 'wbraid', 'fbclid', 'fbc', 'fbp', 'ttclid', 'msclkid'] as const
+
+/** O contato trouxe prova própria de onde veio (link marcado, clique ou anúncio do WhatsApp)? */
+export function hasOriginSignal(input: AttributionInput): boolean {
+  return ORIGIN_KEYS.some((key) => !!cleanText(input[key])) ||
+    Object.values(input.ctwa || {}).some((value) => !!cleanText(value))
+}
+
+/** Mensagem comum, ou só uma frase-gatilho, nunca apaga a origem que já foi provada. */
+export function shouldKeepAttribution(
+  input: AttributionInput,
+  matchedRule: TriggerRule | null,
+  existing: { attribution_method?: string | null; ctwa_source_id?: string | null } | null | undefined,
+): boolean {
+  if (!existing || hasOriginSignal(input)) return false
+  if (existing.ctwa_source_id || ['ctwa', 'utm_clickid'].includes(existing.attribution_method || '')) return true
+  return !matchedRule && !cleanText(input.landing_page_url) && !cleanText(input.referrer_url)
 }
 
 function inferUtmClickChannel(input: AttributionInput): string | null {
@@ -197,6 +219,9 @@ export async function buildTouchpointFingerprint(input: AttributionInput): Promi
     landing_page_url: input.landing_page_url || null,
     referrer_url: input.referrer_url || null,
     session_id: input.session_id || null,
+    // Só entra quando existe, para as impressões digitais já gravadas continuarem iguais.
+    ...(input.ctwa?.ctwa_source_id || input.ctwa?.ctwa_clid
+      ? { ctwa_source_id: input.ctwa.ctwa_source_id || null, ctwa_clid: input.ctwa.ctwa_clid || null } : {}),
   }
   return sha256Hex(JSON.stringify(fingerprintPayload))
 }
@@ -261,7 +286,7 @@ export async function applyLeadAttribution(
 
   const { data: existingAttribution } = await supabase
     .from('lead_attribution')
-    .select('id, channel_is_inferred')
+    .select('id, channel_is_inferred, attribution_method, ctwa_source_id')
     .eq('lead_id', input.leadId)
     .maybeSingle()
 
@@ -276,6 +301,28 @@ export async function applyLeadAttribution(
       .order('created_at', { ascending: true })
 
     matchedRule = matchTriggerRule(input.messageText, (rules || []) as TriggerRule[])
+  }
+
+  if (shouldKeepAttribution(input, matchedRule, existingAttribution)) {
+    const phoneHash = await hashOptional(input.user_phone)
+    const { data: kept } = await supabase
+      .from('lead_attribution')
+      .upsert({
+        org_id: input.orgId,
+        lead_id: input.leadId,
+        last_touch_at: new Date().toISOString(),
+        ...(phoneHash ? { user_phone_sha256: phoneHash } : {}),
+      }, { onConflict: 'lead_id' })
+      .select('id')
+      .single()
+    return {
+      attribution_id: kept?.id || existingAttribution.id,
+      inferred_channel: null,
+      channel_inferred: false,
+      channel_updated: false,
+      attribution_method: null,
+      trigger_message_rule_id: null,
+    }
   }
 
   const { inferred_channel, attribution_method } = inferChannel(input, matchedRule)
